@@ -12,16 +12,18 @@ struct LoadingShimmerModifier: ViewModifier {
                         LinearGradient(
                             colors: [
                                 .clear,
-                                .white.opacity(0.26),
-                                AppPalette.electricMint.opacity(0.16),
+                                AppPalette.cyan.opacity(0.20),
+                                .white.opacity(0.30),
+                                AppPalette.acid.opacity(0.18),
                                 .clear
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
                         .frame(width: max(90, geometry.size.width * 0.52))
-                        .rotationEffect(.degrees(10))
-                        .offset(x: phase * (geometry.size.width + 140), y: 0)
+                        .rotationEffect(.degrees(12))
+                        .offset(x: phase * (geometry.size.width + 150), y: 0)
+                        .blur(radius: 0.4)
                         .blendMode(.screen)
                     }
                     .allowsHitTesting(false)
@@ -41,7 +43,7 @@ struct LoadingShimmerModifier: ViewModifier {
     private func startIfNeeded() {
         guard isActive else { return }
         phase = -0.8
-        withAnimation(.linear(duration: 1.25).repeatForever(autoreverses: false)) {
+        withAnimation(.linear(duration: 1.05).repeatForever(autoreverses: false)) {
             phase = 1.35
         }
     }

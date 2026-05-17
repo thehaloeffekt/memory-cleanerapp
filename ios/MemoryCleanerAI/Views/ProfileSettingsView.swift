@@ -27,24 +27,26 @@ struct ProfileSettingsView: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .top, spacing: 14) {
                 ZStack {
-                    Circle()
-                        .fill(AppPalette.electricMint.opacity(0.16))
-                        .frame(width: 64, height: 64)
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .fill(AppPalette.actionGradient)
+                        .shadow(color: AppPalette.acid.opacity(0.30), radius: 20, y: 12)
                     Image(systemName: "person.crop.circle.badge.checkmark")
-                        .font(.system(size: 34, weight: .bold))
-                        .foregroundStyle(AppPalette.electricMint)
+                        .font(.system(size: 34, weight: .black))
+                        .foregroundStyle(AppPalette.ink)
                         .symbolEffect(.pulse, value: viewModel.pulseSeed)
                 }
+                .frame(width: 66, height: 66)
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Profile & Settings")
-                        .font(.largeTitle.weight(.black))
+                        .font(.system(.largeTitle, weight: .black).width(.compressed))
                         .foregroundStyle(.white)
                         .lineLimit(2)
                         .minimumScaleFactor(0.78)
                     Text("No account required. Manage app info, privacy, terms, and photo access in one place.")
-                        .font(.subheadline)
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(AppPalette.mutedText)
+                        .lineSpacing(2)
                 }
             }
 
@@ -55,13 +57,20 @@ struct ProfileSettingsView: View {
             }
         }
         .padding(20)
-        .memoryCard(cornerRadius: 32)
+        .background(alignment: .topTrailing) {
+            Circle()
+                .fill(AppPalette.cyan.opacity(0.22))
+                .frame(width: 190, height: 190)
+                .blur(radius: 42)
+                .offset(x: 74, y: -86)
+        }
+        .memoryCard(cornerRadius: 34)
     }
 
     private var appStoreReadinessCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             Label("App information", systemImage: "app.badge.checkmark.fill")
-                .font(.title3.weight(.black))
+                .font(.system(.title3, weight: .black).width(.compressed))
                 .foregroundStyle(.white)
 
             infoRow(title: "App name", value: "Memory Cleaner AI", systemImage: "sparkles")
@@ -70,13 +79,13 @@ struct ProfileSettingsView: View {
             infoRow(title: "Account requirement", value: "None. The app can be used without registration or login.", systemImage: "person.fill.checkmark")
         }
         .padding(18)
-        .memoryCard(cornerRadius: 28)
+        .memoryCard(cornerRadius: 30)
     }
 
     private var legalSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Legal")
-                .font(.title3.weight(.black))
+                .font(.system(.title3, weight: .black).width(.compressed))
                 .foregroundStyle(.white)
 
             expandablePolicy(
@@ -104,13 +113,13 @@ struct ProfileSettingsView: View {
             )
         }
         .padding(18)
-        .memoryCard(cornerRadius: 28)
+        .memoryCard(cornerRadius: 30)
     }
 
     private var supportSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Support")
-                .font(.title3.weight(.black))
+                .font(.system(.title3, weight: .black).width(.compressed))
                 .foregroundStyle(.white)
 
             infoRow(title: "Contact", value: "Add your support email in App Store Connect before release.", systemImage: "envelope.fill")
@@ -118,28 +127,32 @@ struct ProfileSettingsView: View {
             infoRow(title: "Safety", value: "Memory Cleaner AI never deletes photos without a user-confirmed review action.", systemImage: "lock.shield.fill")
         }
         .padding(18)
-        .memoryCard(cornerRadius: 28)
+        .memoryCard(cornerRadius: 30)
     }
 
     private var dataControlsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Photo access & data controls")
-                .font(.title3.weight(.black))
+                .font(.system(.title3, weight: .black).width(.compressed))
                 .foregroundStyle(.white)
 
             HStack(spacing: 12) {
                 Image(systemName: viewModel.access.canRead ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(viewModel.access.canRead ? AppPalette.acid : .orange)
-                    .frame(width: 44, height: 44)
-                    .background(.white.opacity(0.08), in: .rect(cornerRadius: 16, style: .continuous))
+                    .font(.title2.weight(.black))
+                    .foregroundStyle(viewModel.access.canRead ? AppPalette.acid : AppPalette.warning)
+                    .frame(width: 46, height: 46)
+                    .background(.white.opacity(0.08), in: .rect(cornerRadius: 17, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 17, style: .continuous)
+                            .stroke(.white.opacity(0.10), lineWidth: 1)
+                    }
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(viewModel.access.displayTitle)
-                        .font(.headline.weight(.bold))
+                        .font(.headline.weight(.black))
                         .foregroundStyle(.white)
                     Text(viewModel.access.displayMessage)
-                        .font(.caption)
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(AppPalette.mutedText)
                 }
 
@@ -152,15 +165,16 @@ struct ProfileSettingsView: View {
                 Label(viewModel.access.canRead ? "Refresh private scan" : "Review photo access", systemImage: "arrow.triangle.2.circlepath")
                     .font(.headline.weight(.black))
                     .frame(maxWidth: .infinity)
-                    .frame(height: 52)
+                    .frame(height: 54)
+                    .foregroundStyle(AppPalette.ink)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 27, style: .continuous))
+                    .shadow(color: AppPalette.acid.opacity(0.28), radius: 18, y: 10)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(AppPalette.electricMint)
-            .foregroundStyle(AppPalette.ink)
+            .buttonStyle(.plain)
             .disabled(viewModel.isScanning)
         }
         .padding(18)
-        .memoryCard(cornerRadius: 28)
+        .memoryCard(cornerRadius: 30)
     }
 
     private var horizontalPadding: CGFloat {
@@ -209,31 +223,32 @@ struct ProfileSettingsView: View {
             .foregroundStyle(AppPalette.ink)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
-            .background(AppPalette.electricMint, in: .capsule)
+            .background(AppPalette.actionGradient, in: .capsule)
+            .shadow(color: AppPalette.acid.opacity(0.18), radius: 10, y: 6)
     }
 
     private func infoRow(title: String, value: String, systemImage: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: systemImage)
-                .font(.headline.weight(.bold))
-                .foregroundStyle(AppPalette.electricMint)
-                .frame(width: 38, height: 38)
-                .background(.white.opacity(0.08), in: .rect(cornerRadius: 14, style: .continuous))
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.ink)
+                .frame(width: 40, height: 40)
+                .background(AppPalette.actionGradient, in: .rect(cornerRadius: 15, style: .continuous))
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.caption.weight(.black))
-                    .foregroundStyle(AppPalette.electricMint)
+                    .foregroundStyle(AppPalette.acid)
                 Text(value)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.86))
+                    .foregroundStyle(.white.opacity(0.88))
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer(minLength: 0)
         }
         .padding(14)
-        .background(.white.opacity(0.06), in: .rect(cornerRadius: 22, style: .continuous))
+        .premiumGlassControl(cornerRadius: 22)
     }
 
     private func expandablePolicy(id: String, title: String, subtitle: String, systemImage: String, bodyText: String) -> some View {
@@ -247,17 +262,17 @@ struct ProfileSettingsView: View {
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: systemImage)
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(AppPalette.electricMint)
-                        .frame(width: 42, height: 42)
-                        .background(.white.opacity(0.08), in: .rect(cornerRadius: 14, style: .continuous))
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.ink)
+                        .frame(width: 44, height: 44)
+                        .background(AppPalette.actionGradient, in: .rect(cornerRadius: 16, style: .continuous))
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(title)
-                            .font(.headline.weight(.bold))
+                            .font(.headline.weight(.black))
                             .foregroundStyle(.white)
                         Text(subtitle)
-                            .font(.caption)
+                            .font(.caption.weight(.medium))
                             .foregroundStyle(AppPalette.mutedText)
                     }
 
@@ -265,7 +280,9 @@ struct ProfileSettingsView: View {
 
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.black))
-                        .foregroundStyle(.white.opacity(0.70))
+                        .foregroundStyle(.white.opacity(0.78))
+                        .frame(width: 32, height: 32)
+                        .background(.white.opacity(0.08), in: .circle)
                         .rotationEffect(.degrees(isExpanded ? 180 : 0))
                 }
             }
@@ -273,16 +290,20 @@ struct ProfileSettingsView: View {
 
             if isExpanded {
                 Text(bodyText)
-                    .font(.footnote)
+                    .font(.footnote.weight(.medium))
                     .lineSpacing(4)
-                    .foregroundStyle(.white.opacity(0.76))
+                    .foregroundStyle(.white.opacity(0.78))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(14)
-                    .background(.black.opacity(0.16), in: .rect(cornerRadius: 18, style: .continuous))
+                    .background(.black.opacity(0.20), in: .rect(cornerRadius: 18, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(.white.opacity(0.08), lineWidth: 1)
+                    }
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(14)
-        .background(.white.opacity(0.06), in: .rect(cornerRadius: 22, style: .continuous))
+        .premiumGlassControl(cornerRadius: 24)
     }
 }

@@ -14,23 +14,31 @@ struct ReviewSheetView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 22) {
-                    summaryCard
-                    photoGrid
-                    safetyCard
+            ZStack {
+                sheetBackground
+
+                ScrollView {
+                    VStack(spacing: 22) {
+                        summaryCard
+                        photoGrid
+                        safetyCard
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 18)
+                    .padding(.bottom, 28)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 18)
-                .padding(.bottom, 28)
+                .scrollIndicators(.hidden)
             }
             .navigationTitle(cluster.title)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") {
                         viewModel.selectedCluster = nil
                     }
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -44,25 +52,52 @@ struct ReviewSheetView: View {
                 }
             }
         }
+        .tint(AppPalette.acid)
+    }
+
+    private var sheetBackground: some View {
+        ZStack {
+            LinearGradient(
+                colors: [AppPalette.midnight, AppPalette.void, .black],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            RadialGradient(
+                colors: [AppPalette.electricBlue.opacity(0.32), .clear],
+                center: .topTrailing,
+                startRadius: 24,
+                endRadius: 330
+            )
+            RadialGradient(
+                colors: [AppPalette.acid.opacity(0.16), .clear],
+                center: .bottomLeading,
+                startRadius: 18,
+                endRadius: 280
+            )
+        }
+        .ignoresSafeArea()
     }
 
     private var summaryCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top) {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Review before deleting")
-                        .font(.title2.weight(.black))
+                        .font(.system(.title2, weight: .black).width(.compressed))
+                        .foregroundStyle(.white)
                     Text(cluster.subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AppPalette.mutedText)
+                        .lineSpacing(2)
                 }
                 Spacer()
                 Text(cluster.reclaimableMB.storageFormatted)
-                    .font(.headline.weight(.black))
-                    .foregroundStyle(AppPalette.deepTeal)
+                    .font(.system(.headline, weight: .black).width(.condensed))
+                    .foregroundStyle(AppPalette.ink)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .background(AppPalette.electricMint.opacity(0.25), in: .capsule)
+                    .background(AppPalette.actionGradient, in: .capsule)
+                    .shadow(color: AppPalette.acid.opacity(0.24), radius: 12, y: 7)
             }
 
             HStack(spacing: 10) {
@@ -71,7 +106,14 @@ struct ReviewSheetView: View {
             }
         }
         .padding(18)
-        .background(.regularMaterial, in: .rect(cornerRadius: 26, style: .continuous))
+        .background(alignment: .topTrailing) {
+            Circle()
+                .fill(AppPalette.acid.opacity(0.18))
+                .frame(width: 160, height: 160)
+                .blur(radius: 34)
+                .offset(x: 62, y: -70)
+        }
+        .memoryCard(cornerRadius: 30)
     }
 
     private var photoGrid: some View {
@@ -95,20 +137,23 @@ struct ReviewSheetView: View {
     private var safetyCard: some View {
         HStack(spacing: 12) {
             Image(systemName: "hand.raised.fill")
-                .foregroundStyle(AppPalette.deepTeal)
-                .frame(width: 42, height: 42)
-                .background(AppPalette.electricMint.opacity(0.25), in: .circle)
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.ink)
+                .frame(width: 44, height: 44)
+                .background(AppPalette.actionGradient, in: .circle)
+                .shadow(color: AppPalette.acid.opacity(0.22), radius: 12, y: 7)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Safe cleanup")
-                    .font(.headline.weight(.bold))
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(.white)
                 Text("The best shot is pinned. Tap any selected tile to keep it instead.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppPalette.mutedText)
             }
             Spacer()
         }
         .padding(16)
-        .background(.thinMaterial, in: .rect(cornerRadius: 22, style: .continuous))
+        .memoryCard(cornerRadius: 24)
     }
 
     private var actionBar: some View {
@@ -122,22 +167,32 @@ struct ReviewSheetView: View {
                     .font(.headline.weight(.black))
                     .frame(maxWidth: .infinity)
                     .frame(height: 56)
+                    .foregroundStyle(.white)
+                    .background(AppPalette.danger, in: .rect(cornerRadius: 28, style: .continuous))
+                    .shadow(color: AppPalette.danger.opacity(0.28), radius: 18, y: 10)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
+            .buttonStyle(.plain)
             .disabled(selectedTileIDs.isEmpty)
+            .opacity(selectedTileIDs.isEmpty ? 0.46 : 1)
 
             Button("Keep everything") {
                 withAnimation(.snappy) {
                     selectedTileIDs.removeAll()
                 }
             }
-            .font(.footnote.weight(.bold))
-            .foregroundStyle(.secondary)
+            .font(.footnote.weight(.black))
+            .foregroundStyle(AppPalette.acid)
+            .frame(minHeight: 44)
         }
         .padding(.horizontal, 20)
         .padding(.top, 12)
-        .background(.regularMaterial)
+        .padding(.bottom, 8)
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(AppPalette.stroke)
+                .frame(height: 1)
+        }
     }
 
     private var previewBinding: Binding<Bool> {
@@ -152,14 +207,15 @@ struct ReviewSheetView: View {
     private func metric(_ title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(value)
-                .font(.headline.weight(.black))
+                .font(.system(.headline, weight: .black).width(.condensed))
+                .foregroundStyle(.white)
             Text(title)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .font(.caption2.weight(.black))
+                .foregroundStyle(AppPalette.mutedText)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(.white.opacity(0.5), in: .rect(cornerRadius: 16, style: .continuous))
+        .premiumGlassControl(cornerRadius: 17)
     }
 
     private func toggle(_ tile: PhotoTile) {
@@ -181,37 +237,42 @@ private struct PhotoReviewTileView: View {
             .overlay {
                 ZStack {
                     LinearGradient(
-                        colors: [tile.isKeeper ? AppPalette.electricMint.opacity(0.65) : .white.opacity(0.20), .black.opacity(0.18)],
+                        colors: [tile.isKeeper ? AppPalette.acid.opacity(0.72) : AppPalette.electricBlue.opacity(0.42), AppPalette.royalBlue.opacity(0.38), .black.opacity(0.34)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                     Image(systemName: tile.symbolName)
-                        .font(.system(size: 30, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.92))
+                        .font(.system(size: 31, weight: .black))
+                        .foregroundStyle(.white.opacity(0.94))
+                        .shadow(color: .black.opacity(0.28), radius: 8, y: 4)
                         .allowsHitTesting(false)
                 }
             }
-            .clipShape(.rect(cornerRadius: 22, style: .continuous))
+            .clipShape(.rect(cornerRadius: 24, style: .continuous))
             .overlay(alignment: .topLeading) {
                 Text(tile.isKeeper ? "KEEP" : "\(tile.qualityScore)")
                     .font(.caption2.weight(.black))
                     .foregroundStyle(tile.isKeeper ? AppPalette.ink : .white)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
-                    .background(tile.isKeeper ? AppPalette.electricMint : .black.opacity(0.35), in: .capsule)
+                    .background(tile.isKeeper ? AppPalette.actionGradient : LinearGradient(colors: [.black.opacity(0.55), .black.opacity(0.28)], startPoint: .topLeading, endPoint: .bottomTrailing), in: .capsule)
                     .padding(8)
             }
             .overlay(alignment: .topTrailing) {
                 if !tile.isKeeper {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(isSelected ? AppPalette.electricMint : .white.opacity(0.8))
+                        .font(.title3.weight(.black))
+                        .foregroundStyle(isSelected ? AppPalette.acid : .white.opacity(0.82))
+                        .symbolEffect(.bounce, value: isSelected)
                         .padding(8)
                 }
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(isSelected ? AppPalette.electricMint : .white.opacity(0.18), lineWidth: isSelected ? 2 : 1)
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(isSelected ? AppPalette.acid : .white.opacity(0.18), lineWidth: isSelected ? 2 : 1)
             }
+            .shadow(color: isSelected ? AppPalette.acid.opacity(0.22) : .black.opacity(0.20), radius: isSelected ? 16 : 8, y: 8)
+            .scaleEffect(isSelected ? 1.015 : 1)
+            .animation(.snappy(duration: 0.18), value: isSelected)
     }
 }

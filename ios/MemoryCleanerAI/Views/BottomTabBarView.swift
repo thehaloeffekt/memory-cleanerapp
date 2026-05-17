@@ -4,47 +4,66 @@ struct BottomTabBarView: View {
     let viewModel: CleanerViewModel
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             ForEach(CleanerTab.allCases, id: \.self) { tab in
+                let isSelected = viewModel.selectedTab == tab
+
                 Button {
                     withAnimation(.snappy(duration: 0.18)) {
                         viewModel.selectTab(tab)
                     }
                 } label: {
-                    ViewThatFits(in: .horizontal) {
-                        VStack(spacing: 5) {
-                            Image(systemName: iconName(for: tab))
-                                .font(.headline)
-                            Text(title(for: tab))
-                                .font(.caption2.weight(.bold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.78)
-                        }
-
+                    VStack(spacing: 5) {
                         Image(systemName: iconName(for: tab))
-                            .font(.headline)
+                            .font(.system(.headline, weight: .black))
+                            .symbolVariant(isSelected ? .fill : .none)
+                            .symbolEffect(.bounce, value: isSelected)
+                        Text(title(for: tab))
+                            .font(.system(.caption2, weight: .black).width(.condensed))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.72)
                     }
                     .frame(maxWidth: .infinity)
-                    .frame(minHeight: 44)
-                    .padding(.vertical, 8)
-                    .foregroundStyle(viewModel.selectedTab == tab ? AppPalette.ink : .white.opacity(0.70))
-                    .background(
-                        viewModel.selectedTab == tab ? AppPalette.electricMint : .white.opacity(0.06),
-                        in: .rect(cornerRadius: 20, style: .continuous)
-                    )
+                    .frame(minHeight: 48)
+                    .padding(.vertical, 6)
+                    .foregroundStyle(isSelected ? AppPalette.ink : .white.opacity(0.72))
+                    .background {
+                        if isSelected {
+                            Capsule(style: .continuous)
+                                .fill(AppPalette.actionGradient)
+                                .shadow(color: AppPalette.acid.opacity(0.34), radius: 18, y: 10)
+                        } else {
+                            Capsule(style: .continuous)
+                                .fill(.white.opacity(0.045))
+                        }
+                    }
+                    .overlay {
+                        Capsule(style: .continuous)
+                            .stroke(isSelected ? .white.opacity(0.35) : .white.opacity(0.08), lineWidth: 1)
+                    }
+                    .scaleEffect(isSelected ? 1.02 : 1.0)
                 }
                 .buttonStyle(.plain)
-                .disabled(viewModel.selectedTab == tab)
+                .disabled(isSelected)
                 .accessibilityLabel(title(for: tab))
-                .accessibilityAddTraits(viewModel.selectedTab == tab ? .isSelected : [])
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
         .padding(7)
-        .background(.black.opacity(0.22), in: .rect(cornerRadius: 28, style: .continuous))
+        .background(.black.opacity(0.22), in: .rect(cornerRadius: 30, style: .continuous))
+        .liquidNavigationSurface(cornerRadius: 30)
         .overlay {
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .stroke(AppPalette.stroke, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 30, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [.white.opacity(0.30), .white.opacity(0.08), AppPalette.electricBlue.opacity(0.20)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
         }
+        .shadow(color: .black.opacity(0.36), radius: 24, y: 14)
     }
 
     private func title(for tab: CleanerTab) -> String {

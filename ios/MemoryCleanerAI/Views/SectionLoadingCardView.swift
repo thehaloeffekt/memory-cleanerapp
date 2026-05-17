@@ -10,10 +10,10 @@ struct SectionLoadingCardView: View {
         VStack(alignment: .leading, spacing: 14) {
             if showsHeader {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(title)
+                    Label(title, systemImage: "sparkle.magnifyingglass")
                         .font(.caption.weight(.black))
-                        .foregroundStyle(AppPalette.electricMint)
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .foregroundStyle(AppPalette.acid)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(.white.opacity(0.20))
                         .frame(width: 190, height: 14)
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -25,39 +25,47 @@ struct SectionLoadingCardView: View {
             if showsMetricPills {
                 HStack(spacing: 10) {
                     ForEach(0..<3, id: \.self) { index in
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(.white.opacity(index == 1 ? 0.16 : 0.10))
+                        RoundedRectangle(cornerRadius: 19, style: .continuous)
+                            .fill(index == 1 ? AppPalette.acid.opacity(0.16) : .white.opacity(0.10))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 19, style: .continuous)
+                                    .stroke(.white.opacity(0.08), lineWidth: 1)
+                            }
                             .frame(maxWidth: .infinity)
-                            .frame(height: 52)
+                            .frame(height: 54)
                     }
                 }
             }
 
             ForEach(0..<rowCount, id: \.self) { index in
                 HStack(spacing: 14) {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(AppPalette.electricMint.opacity(index == 0 ? 0.20 : 0.12))
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(index == 0 ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.electricBlue.opacity(0.18), .white.opacity(0.07)], startPoint: .topLeading, endPoint: .bottomTrailing))
                         .frame(width: 58, height: 58)
 
                     VStack(alignment: .leading, spacing: 8) {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(.white.opacity(0.18))
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(.white.opacity(0.20))
                             .frame(height: 13)
                             .frame(maxWidth: index == 1 ? 160 : 210)
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(.white.opacity(0.10))
+                            .fill(.white.opacity(0.11))
                             .frame(height: 10)
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(AppPalette.electricMint.opacity(0.16))
+                            .fill(AppPalette.acid.opacity(0.18))
                             .frame(width: 120, height: 9)
                     }
                 }
                 .padding(14)
-                .background(.white.opacity(0.06), in: .rect(cornerRadius: 24, style: .continuous))
+                .background(.white.opacity(0.055), in: .rect(cornerRadius: 24, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(.white.opacity(0.08), lineWidth: 1)
+                }
             }
         }
         .padding(18)
-        .memoryCard(cornerRadius: 28)
+        .memoryCard(cornerRadius: 30)
         .loadingShimmer()
         .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
         .accessibilityLabel(title)

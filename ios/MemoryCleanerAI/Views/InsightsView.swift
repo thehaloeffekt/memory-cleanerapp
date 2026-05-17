@@ -27,17 +27,18 @@ struct InsightsView: View {
 
     private var insightHero: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 7) {
                     Text("Storage Map")
-                        .font(.largeTitle.weight(.black))
+                        .font(.system(.largeTitle, weight: .black).width(.compressed))
                         .foregroundStyle(.white)
                     Text("Your photo library is the fastest place to recover space.")
-                        .font(.subheadline)
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(AppPalette.mutedText)
+                        .lineSpacing(2)
                 }
                 Spacer()
-                StorageRingView(progress: viewModel.storageUsageProgress, lineWidth: 10, size: 76, tint: AppPalette.acid)
+                StorageRingView(progress: viewModel.storageUsageProgress, lineWidth: 10, size: 78, tint: AppPalette.acid)
             }
 
             if viewModel.isScanning {
@@ -56,23 +57,36 @@ struct InsightsView: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
         }
-        .padding(18)
-        .memoryCard(cornerRadius: 30)
+        .padding(20)
+        .background(alignment: .topTrailing) {
+            RoundedRectangle(cornerRadius: 90, style: .continuous)
+                .fill(AppPalette.electricBlue.opacity(0.24))
+                .frame(width: 210, height: 118)
+                .rotationEffect(.degrees(-18))
+                .blur(radius: 26)
+                .offset(x: 64, y: -42)
+        }
+        .memoryCard(cornerRadius: 34)
     }
 
     private var timelineCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Cleaner rhythm")
-                .font(.title3.weight(.black))
+                .font(.system(.title3, weight: .black).width(.compressed))
                 .foregroundStyle(.white)
             ForEach(["Today: Review duplicate saves", "Friday: Clear screenshots", "Monthly: Inspect large videos"], id: \.self) { item in
                 HStack(spacing: 12) {
-                    Circle()
-                        .fill(AppPalette.electricMint)
-                        .frame(width: 9, height: 9)
+                    ZStack {
+                        Circle()
+                            .fill(AppPalette.acid.opacity(0.18))
+                            .frame(width: 22, height: 22)
+                        Circle()
+                            .fill(AppPalette.acid)
+                            .frame(width: 8, height: 8)
+                    }
                     Text(item)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.82))
+                        .foregroundStyle(.white.opacity(0.86))
                     Spacer()
                 }
             }
@@ -84,30 +98,32 @@ struct InsightsView: View {
     private func insightRow(_ insight: StorageInsight) -> some View {
         HStack(spacing: 14) {
             Image(systemName: insight.symbolName)
-                .font(.title3.weight(.bold))
-                .foregroundStyle(AppPalette.electricMint)
-                .frame(width: 48, height: 48)
-                .background(.white.opacity(0.08), in: .rect(cornerRadius: 16, style: .continuous))
+                .font(.title3.weight(.black))
+                .foregroundStyle(AppPalette.ink)
+                .frame(width: 50, height: 50)
+                .background(AppPalette.actionGradient, in: .rect(cornerRadius: 18, style: .continuous))
+                .shadow(color: AppPalette.acid.opacity(0.22), radius: 14, y: 8)
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 7) {
                 HStack {
                     Text(insight.title)
-                        .font(.headline.weight(.bold))
+                        .font(.headline.weight(.black))
                         .foregroundStyle(.white)
                     Spacer()
                     Text(insight.value)
-                        .font(.headline.weight(.black))
-                        .foregroundStyle(AppPalette.electricMint)
+                        .font(.system(.headline, weight: .black).width(.condensed))
+                        .foregroundStyle(AppPalette.acid)
                 }
                 ProgressView(value: insight.progress)
-                    .tint(AppPalette.electricMint)
+                    .tint(AppPalette.acid)
+                    .scaleEffect(x: 1, y: 1.15, anchor: .center)
                 Text(insight.caption)
-                    .font(.caption)
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(AppPalette.mutedText)
             }
         }
         .padding(16)
-        .memoryCard(cornerRadius: 24)
+        .memoryCard(cornerRadius: 26)
     }
 
     private var horizontalPadding: CGFloat {
@@ -116,29 +132,31 @@ struct InsightsView: View {
 
     private func loadingPill(width: CGFloat) -> some View {
         VStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(.white.opacity(0.18))
                 .frame(width: width, height: 14)
             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(.white.opacity(0.10))
+                .fill(AppPalette.acid.opacity(0.14))
                 .frame(width: 46, height: 9)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
-        .background(.white.opacity(0.08), in: .rect(cornerRadius: 18, style: .continuous))
+        .premiumGlassControl(cornerRadius: 19)
     }
 
     private func pill(_ title: String, value: String) -> some View {
-        VStack(spacing: 3) {
+        VStack(spacing: 4) {
             Text(value)
-                .font(.headline.weight(.black))
+                .font(.system(.headline, weight: .black).width(.condensed))
                 .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
             Text(title)
-                .font(.caption2.weight(.bold))
+                .font(.caption2.weight(.black))
                 .foregroundStyle(AppPalette.mutedText)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 12)
-        .background(.white.opacity(0.08), in: .rect(cornerRadius: 18, style: .continuous))
+        .premiumGlassControl(cornerRadius: 19)
     }
 }

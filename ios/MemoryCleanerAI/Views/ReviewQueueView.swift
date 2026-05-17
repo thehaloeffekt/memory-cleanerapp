@@ -25,12 +25,13 @@ struct ReviewQueueView: View {
                             }
                         } label: {
                             Label("Restore demo queue", systemImage: "arrow.counterclockwise")
-                                .font(.headline.weight(.bold))
+                                .font(.headline.weight(.black))
                                 .frame(maxWidth: .infinity)
-                                .frame(height: 52)
+                                .frame(height: 54)
+                                .foregroundStyle(AppPalette.acid)
+                                .premiumGlassControl(cornerRadius: 27)
                         }
-                        .buttonStyle(.bordered)
-                        .tint(AppPalette.electricMint)
+                        .buttonStyle(.plain)
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     }
                 }
@@ -48,17 +49,39 @@ struct ReviewQueueView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Review Queue")
-                .font(.largeTitle.weight(.black))
-                .foregroundStyle(.white)
-            Text("Swipe-free, deliberate cleanup. Every group shows what AI would remove and what it recommends keeping.")
-                .font(.subheadline)
-                .foregroundStyle(AppPalette.mutedText)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Review Queue")
+                        .font(.system(.largeTitle, weight: .black).width(.compressed))
+                        .foregroundStyle(.white)
+                    Text("Swipe-free, deliberate cleanup. Every group shows what AI would remove and what it recommends keeping.")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AppPalette.mutedText)
+                        .lineSpacing(2)
+                }
+                Spacer()
+                Text("\(viewModel.reviewedCount)/\(viewModel.clusters.count)")
+                    .font(.system(.headline, weight: .black).width(.condensed))
+                    .foregroundStyle(AppPalette.ink)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(AppPalette.actionGradient, in: .capsule)
+                    .shadow(color: AppPalette.acid.opacity(0.28), radius: 14, y: 8)
+            }
+
             ProgressView(value: Double(viewModel.reviewedCount), total: Double(viewModel.clusters.count))
-                .tint(AppPalette.electricMint)
+                .tint(AppPalette.acid)
+                .scaleEffect(x: 1, y: 1.18, anchor: .center)
         }
-        .padding(18)
-        .memoryCard(cornerRadius: 28)
+        .padding(20)
+        .background(alignment: .topTrailing) {
+            Circle()
+                .fill(AppPalette.cyan.opacity(0.22))
+                .frame(width: 160, height: 160)
+                .blur(radius: 34)
+                .offset(x: 64, y: -66)
+        }
+        .memoryCard(cornerRadius: 32)
     }
 }

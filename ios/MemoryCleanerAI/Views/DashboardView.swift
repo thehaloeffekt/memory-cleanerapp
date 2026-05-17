@@ -21,56 +21,72 @@ struct DashboardView: View {
 
     private var heroCard: some View {
         VStack(spacing: 22) {
-            ZStack {
-                StorageRingView(
-                    progress: viewModel.isScanning ? viewModel.scanProgress : viewModel.storageUsageProgress,
-                    lineWidth: 18,
-                    size: 198,
-                    tint: viewModel.phase == .cleaned ? AppPalette.acid : AppPalette.electricMint
-                )
-
-                VStack(spacing: 8) {
-                    Image(systemName: viewModel.phase == .cleaned ? "checkmark.seal.fill" : "wand.and.sparkles")
-                        .font(.system(size: 34, weight: .bold))
-                        .foregroundStyle(AppPalette.electricMint)
-                        .symbolEffect(.pulse, value: viewModel.pulseSeed)
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(heroCaption)
+                        .font(.caption.weight(.black))
+                        .kerning(1.2)
+                        .textCase(.uppercase)
+                        .foregroundStyle(AppPalette.acid)
 
                     Text(heroValue)
-                        .font(.system(size: 42, weight: .black, design: .rounded))
+                        .font(.system(.largeTitle, weight: .black).width(.compressed))
                         .foregroundStyle(.white)
                         .contentTransition(.numericText())
+                        .minimumScaleFactor(0.78)
 
-                    Text(heroCaption)
-                        .font(.subheadline.weight(.semibold))
+                    Text(viewModel.access.displayMessage)
+                        .font(.footnote.weight(.medium))
                         .foregroundStyle(AppPalette.mutedText)
-                        .multilineTextAlignment(.center)
+                        .lineSpacing(2)
+                        .multilineTextAlignment(.leading)
                 }
-                .frame(width: 150)
-            }
-            .padding(.top, 8)
 
-            VStack(spacing: 12) {
-                Button {
-                    Task { await viewModel.startSmartScan() }
-                } label: {
-                    Label(buttonTitle, systemImage: viewModel.isScanning ? "waveform.path.ecg" : "sparkles")
-                        .font(.headline.weight(.black))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 58)
-                        .foregroundStyle(AppPalette.ink)
-                        .background(AppPalette.electricMint, in: .rect(cornerRadius: 22, style: .continuous))
-                        .shadow(color: AppPalette.electricMint.opacity(0.35), radius: 22, y: 12)
+                Spacer(minLength: 14)
+
+                ZStack {
+                    StorageRingView(
+                        progress: viewModel.isScanning ? viewModel.scanProgress : viewModel.storageUsageProgress,
+                        lineWidth: 12,
+                        size: 112,
+                        tint: viewModel.phase == .cleaned ? AppPalette.acid : AppPalette.electricBlue
+                    )
+
+                    Image(systemName: viewModel.phase == .cleaned ? "checkmark.seal.fill" : "wand.and.sparkles")
+                        .font(.title2.weight(.black))
+                        .foregroundStyle(AppPalette.acid)
+                        .symbolEffect(.pulse, value: viewModel.pulseSeed)
                 }
-                .disabled(viewModel.isScanning)
-
-                Text(viewModel.access.displayMessage)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.58))
-                    .multilineTextAlignment(.center)
             }
+
+            Button {
+                Task { await viewModel.startSmartScan() }
+            } label: {
+                Label(buttonTitle, systemImage: viewModel.isScanning ? "waveform.path.ecg" : "sparkles")
+                    .font(.headline.weight(.black))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 58)
+                    .foregroundStyle(AppPalette.ink)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 29, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 29, style: .continuous)
+                            .stroke(.white.opacity(0.45), lineWidth: 1)
+                    }
+                    .shadow(color: AppPalette.acid.opacity(0.34), radius: 24, y: 14)
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.isScanning)
+            .scaleEffect(viewModel.isScanning ? 0.99 : 1)
         }
         .padding(22)
-        .memoryCard(cornerRadius: 36)
+        .background(alignment: .topTrailing) {
+            Circle()
+                .fill(AppPalette.acid.opacity(0.22))
+                .frame(width: 170, height: 170)
+                .blur(radius: 38)
+                .offset(x: 54, y: -62)
+        }
+        .memoryCard(cornerRadius: 38)
     }
 
     @ViewBuilder
@@ -100,7 +116,7 @@ struct DashboardView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("AI Cleanup Plan")
-                        .font(.title3.weight(.black))
+                        .font(.system(.title3, weight: .black).width(.compressed))
                         .foregroundStyle(.white)
                     Text("Biggest wins first, nothing deleted automatically")
                         .font(.caption.weight(.semibold))
@@ -114,11 +130,15 @@ struct DashboardView: View {
                 } label: {
                     Text("See all")
                         .font(.caption.weight(.black))
-                        .foregroundStyle(AppPalette.electricMint)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
+                        .foregroundStyle(AppPalette.acid)
+                        .frame(minHeight: 44)
+                        .padding(.horizontal, 14)
                         .background(.white.opacity(0.08), in: .capsule)
+                        .overlay {
+                            Capsule().stroke(AppPalette.stroke, lineWidth: 1)
+                        }
                 }
+                .buttonStyle(.plain)
             }
 
             if viewModel.isScanning {
@@ -137,22 +157,23 @@ struct DashboardView: View {
     private var privacyNote: some View {
         HStack(spacing: 12) {
             Image(systemName: "lock.doc.fill")
-                .font(.title2)
-                .foregroundStyle(AppPalette.acid)
-                .frame(width: 42, height: 42)
-                .background(.white.opacity(0.08), in: .circle)
+                .font(.title2.weight(.black))
+                .foregroundStyle(AppPalette.ink)
+                .frame(width: 46, height: 46)
+                .background(AppPalette.actionGradient, in: .circle)
+                .shadow(color: AppPalette.acid.opacity(0.28), radius: 14, y: 8)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("On-device review")
-                    .font(.headline.weight(.bold))
+                    .font(.headline.weight(.black))
                     .foregroundStyle(.white)
                 Text("Photos stay in your library. Memory Cleaner AI only prepares safe review queues.")
-                    .font(.caption)
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(AppPalette.mutedText)
             }
         }
         .padding(16)
-        .memoryCard(cornerRadius: 24)
+        .memoryCard(cornerRadius: 26)
     }
 
     private var heroValue: String {
@@ -185,19 +206,21 @@ struct DashboardView: View {
     private func statPill(_ title: String, value: String, icon: String) -> some View {
         VStack(spacing: 8) {
             Image(systemName: icon)
-                .font(.headline)
-                .foregroundStyle(AppPalette.electricMint)
-            Text(value)
                 .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+                .frame(width: 34, height: 34)
+                .background(.white.opacity(0.08), in: .circle)
+            Text(value)
+                .font(.system(.headline, weight: .black).width(.condensed))
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(title)
-                .font(.caption2.weight(.semibold))
+                .font(.caption2.weight(.black))
                 .foregroundStyle(AppPalette.mutedText)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 14)
-        .memoryCard(cornerRadius: 22)
+        .memoryCard(cornerRadius: 24)
     }
 }
