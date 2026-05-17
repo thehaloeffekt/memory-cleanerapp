@@ -6,18 +6,33 @@ nonisolated struct PhotoTile: Identifiable, Hashable, Sendable {
     let qualityScore: Int
     let isKeeper: Bool
     let assetIdentifier: String?
+    let estimatedSizeMB: Int
+    let isFavorite: Bool
+    let isScreenshot: Bool
+    let isEdited: Bool
+    let isLowerQuality: Bool
 
     init(
         id: String,
         symbolName: String,
         qualityScore: Int,
         isKeeper: Bool,
-        assetIdentifier: String? = nil
+        assetIdentifier: String? = nil,
+        estimatedSizeMB: Int = 0,
+        isFavorite: Bool = false,
+        isScreenshot: Bool = false,
+        isEdited: Bool = false,
+        isLowerQuality: Bool = false
     ) {
         self.id = id
         self.symbolName = symbolName
         self.qualityScore = qualityScore
         self.isKeeper = isKeeper
         self.assetIdentifier = assetIdentifier
+        self.estimatedSizeMB = estimatedSizeMB
+        self.isFavorite = isFavorite
+        self.isScreenshot = isScreenshot
+        self.isEdited = isEdited
+        self.isLowerQuality = isLowerQuality
     }
 }

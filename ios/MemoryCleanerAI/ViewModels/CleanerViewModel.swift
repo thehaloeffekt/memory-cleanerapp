@@ -9,6 +9,9 @@ final class CleanerViewModel {
     var access: PhotoLibraryAccess = PhotoLibraryService.currentAccess()
     var snapshot: PhotoLibrarySnapshot = .demo
     var scanProgress: Double = 0
+    var scanStageText: String = PhotoScanStage.readingLibrary.rawValue
+    var scannedPhotoCount: Int = 0
+    var totalPhotoScanCount: Int = 0
     var selectedCluster: CleanerCluster?
     var reviewedClusterIDs: Set<String> = []
     var protectedMemoryIDs: Set<String> = ["vacation", "family"]
@@ -47,6 +50,12 @@ final class CleanerViewModel {
         min(0.94, Double(snapshot.estimatedStorageInMB) / 90000)
     }
 
+    var scanProgressDetail: String {
+        guard isScanning else { return access.displayMessage }
+        guard totalPhotoScanCount > 0 else { return scanStageText }
+        return "\(scanStageText) • \(scannedPhotoCount.compactCountFormatted)/\(totalPhotoScanCount.compactCountFormatted)"
+    }
+
     func selectTab(_ tab: CleanerTab) {
         guard selectedTab != tab else { return }
         selectedTab = tab
@@ -60,6 +69,9 @@ final class CleanerViewModel {
         guard !isScanning else { return }
         phase = .requestingAccess
         scanProgress = 0
+        scanStageText = PhotoScanStage.readingLibrary.rawValue
+        scannedPhotoCount = 0
+        totalPhotoScanCount = 0
         pulseSeed += 1
 
         if access == .notDetermined {
@@ -75,17 +87,19 @@ final class CleanerViewModel {
         }
 
         phase = .scanning
-        scanProgress = 0.08
-        async let refreshedSnapshot = PhotoLibraryService.makeSnapshotAsync()
-        async let refreshedClusters = PhotoLibraryService.makeLiveClustersAsync(from: CleanerCluster.samples)
+        scanProgress = 0.04
 
-        for step in 1...12 {
-            try? await Task.sleep(for: .milliseconds(95))
-            scanProgress = Double(step) / 12
+        let result = await PhotoLibraryService.scanFullLibrary { [weak self] progress in
+            guard let self else { return }
+            self.scanStageText = progress.stage.rawValue
+            self.scannedPhotoCount = progress.scannedCount
+            self.totalPhotoScanCount = progress.totalCount
+            self.scanProgress = progress.progress
         }
 
-        snapshot = await refreshedSnapshot
-        clusters = await refreshedClusters
+        snapshot = result.snapshot
+        clusters = result.clusters
+        reviewedClusterIDs.removeAll()
         PhotoLibraryService.preheatThumbnails(for: clusters)
         scanProgress = 1
         phase = .ready
@@ -112,6 +126,9 @@ final class CleanerViewModel {
         removedItems = 0
         phase = .ready
         scanProgress = 1
+        scanStageText = PhotoScanStage.readingLibrary.rawValue
+        scannedPhotoCount = 0
+        totalPhotoScanCount = 0
         pulseSeed += 1
     }
 

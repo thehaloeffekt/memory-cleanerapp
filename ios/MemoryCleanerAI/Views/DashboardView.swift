@@ -179,7 +179,7 @@ struct DashboardView: View {
     private var scanProgressCard: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Text("AI scan running")
+                Text("Scanning your photo library…")
                     .font(.caption.weight(.black))
                     .foregroundStyle(AppPalette.primaryText.opacity(0.86))
                 Spacer()
@@ -188,6 +188,10 @@ struct DashboardView: View {
                     .foregroundStyle(AppPalette.acid)
             }
             AnimatedScanLineView(height: 8)
+            Text(viewModel.scanProgressDetail)
+                .font(.caption2.weight(.black))
+                .foregroundStyle(AppPalette.mutedText)
+                .contentTransition(.numericText())
         }
         .padding(13)
         .premiumGlassControl(cornerRadius: 20)

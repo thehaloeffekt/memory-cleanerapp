@@ -9,6 +9,29 @@ nonisolated struct CleanerCluster: Identifiable, Hashable, Sendable {
     let reclaimableMB: Int
     let confidence: Double
     let tiles: [PhotoTile]
+    let photoGroups: [CleanerPhotoGroup]
+
+    init(
+        id: String,
+        kind: ClusterKind,
+        title: String,
+        subtitle: String,
+        itemCount: Int,
+        reclaimableMB: Int,
+        confidence: Double,
+        tiles: [PhotoTile],
+        photoGroups: [CleanerPhotoGroup] = []
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.subtitle = subtitle
+        self.itemCount = itemCount
+        self.reclaimableMB = reclaimableMB
+        self.confidence = confidence
+        self.tiles = tiles
+        self.photoGroups = photoGroups
+    }
 
     static let samples: [CleanerCluster] = [
         CleanerCluster(
