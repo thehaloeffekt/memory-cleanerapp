@@ -57,6 +57,8 @@ struct BottomTabBarView: View {
             "Insights"
         case .protect:
             "Protect"
+        case .profile:
+            "Profile"
         }
     }
 
@@ -70,6 +72,8 @@ struct BottomTabBarView: View {
             "chart.pie.fill"
         case .protect:
             "shield.lefthalf.filled"
+        case .profile:
+            "person.crop.circle.fill"
         }
     }
 }

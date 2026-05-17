@@ -60,6 +60,8 @@ struct ContentView: View {
             InsightsView(viewModel: viewModel)
         case .protect:
             ProtectView(viewModel: viewModel)
+        case .profile:
+            ProfileSettingsView(viewModel: viewModel)
         }
     }
 }

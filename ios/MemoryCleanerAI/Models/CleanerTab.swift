@@ -5,4 +5,5 @@ enum CleanerTab: String, CaseIterable, Hashable {
     case review
     case insights
     case protect
+    case profile
 }
