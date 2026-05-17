@@ -1,4 +1,5 @@
 import SwiftUI
+import Photos
 
 struct ReviewSheetView: View {
     let cluster: CleanerCluster
@@ -230,25 +231,28 @@ struct ReviewSheetView: View {
 private struct PhotoReviewTileView: View {
     let tile: PhotoTile
     let isSelected: Bool
+    @State private var thumbnail: UIImage?
+    @State private var requestID: PHImageRequestID?
+    @State private var didFailThumbnail: Bool = false
 
     var body: some View {
         Color(.secondarySystemBackground)
             .aspectRatio(0.78, contentMode: .fit)
             .overlay {
                 ZStack {
-                    LinearGradient(
-                        colors: [tile.isKeeper ? AppPalette.acid.opacity(0.72) : AppPalette.electricBlue.opacity(0.42), AppPalette.royalBlue.opacity(0.38), .black.opacity(0.34)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                    Image(systemName: tile.symbolName)
-                        .font(.system(size: 31, weight: .black))
-                        .foregroundStyle(.white.opacity(0.94))
-                        .shadow(color: .black.opacity(0.28), radius: 8, y: 4)
-                        .allowsHitTesting(false)
+                    placeholderArtwork
+
+                    if let thumbnail {
+                        Image(uiImage: thumbnail)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .transition(.opacity.combined(with: .scale(scale: 1.02)))
+                            .allowsHitTesting(false)
+                    }
                 }
             }
             .clipShape(.rect(cornerRadius: 24, style: .continuous))
+            .loadingShimmer(isActive: tile.assetIdentifier != nil && thumbnail == nil && !didFailThumbnail)
             .overlay(alignment: .topLeading) {
                 Text(tile.isKeeper ? "KEEP" : "\(tile.qualityScore)")
                     .font(.caption2.weight(.black))
@@ -274,5 +278,71 @@ private struct PhotoReviewTileView: View {
             .shadow(color: isSelected ? AppPalette.acid.opacity(0.22) : .black.opacity(0.20), radius: isSelected ? 16 : 8, y: 8)
             .scaleEffect(isSelected ? 1.015 : 1)
             .animation(.snappy(duration: 0.18), value: isSelected)
+            .animation(.snappy(duration: 0.22), value: thumbnail)
+            .onAppear(perform: loadThumbnail)
+            .onDisappear(perform: cancelThumbnailRequest)
+            .onChange(of: tile.assetIdentifier) { _, _ in
+                thumbnail = nil
+                didFailThumbnail = false
+                loadThumbnail()
+            }
+    }
+
+    private var placeholderArtwork: some View {
+        ZStack {
+            LinearGradient(
+                colors: [tile.isKeeper ? AppPalette.acid.opacity(0.72) : AppPalette.electricBlue.opacity(0.42), AppPalette.royalBlue.opacity(0.38), .black.opacity(0.34)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            Image(systemName: tile.symbolName)
+                .font(.system(size: 31, weight: .black))
+                .foregroundStyle(.white.opacity(0.94))
+                .shadow(color: .black.opacity(0.28), radius: 8, y: 4)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func loadThumbnail() {
+        cancelThumbnailRequest()
+
+        guard let assetIdentifier = tile.assetIdentifier else {
+            didFailThumbnail = true
+            return
+        }
+
+        let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [assetIdentifier], options: nil)
+        guard let asset = fetchResult.firstObject else {
+            didFailThumbnail = true
+            return
+        }
+
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .opportunistic
+        options.resizeMode = .fast
+        options.isNetworkAccessAllowed = true
+
+        requestID = PHImageManager.default().requestImage(
+            for: asset,
+            targetSize: CGSize(width: 340, height: 440),
+            contentMode: .aspectFill,
+            options: options
+        ) { image, _ in
+            Task { @MainActor in
+                if let image {
+                    thumbnail = image
+                    didFailThumbnail = false
+                } else {
+                    didFailThumbnail = true
+                }
+            }
+        }
+    }
+
+    private func cancelThumbnailRequest() {
+        if let requestID {
+            PHImageManager.default().cancelImageRequest(requestID)
+            self.requestID = nil
+        }
     }
 }

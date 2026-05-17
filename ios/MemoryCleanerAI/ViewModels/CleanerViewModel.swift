@@ -16,7 +16,7 @@ final class CleanerViewModel {
     var removedItems: Int = 0
     var pulseSeed: Int = 0
 
-    let clusters: [CleanerCluster] = CleanerCluster.samples
+    var clusters: [CleanerCluster] = CleanerCluster.samples
     let insights: [StorageInsight] = StorageInsight.samples
 
     var isScanning: Bool {
@@ -77,6 +77,7 @@ final class CleanerViewModel {
         phase = .scanning
         scanProgress = 0.08
         async let refreshedSnapshot = PhotoLibraryService.makeSnapshotAsync()
+        async let refreshedClusters = PhotoLibraryService.makeLiveClustersAsync(from: CleanerCluster.samples)
 
         for step in 1...12 {
             try? await Task.sleep(for: .milliseconds(95))
@@ -84,6 +85,7 @@ final class CleanerViewModel {
         }
 
         snapshot = await refreshedSnapshot
+        clusters = await refreshedClusters
         scanProgress = 1
         phase = .ready
         pulseSeed += 1
@@ -104,6 +106,7 @@ final class CleanerViewModel {
 
     func restoreDemo() {
         reviewedClusterIDs.removeAll()
+        clusters = CleanerCluster.samples
         cleanedMB = 0
         removedItems = 0
         phase = .ready

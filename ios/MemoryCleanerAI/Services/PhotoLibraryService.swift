@@ -35,6 +35,89 @@ nonisolated enum PhotoLibraryService {
         }.value
     }
 
+    static func makeLiveClusters(from clusters: [CleanerCluster]) -> [CleanerCluster] {
+        clusters.map { cluster in
+            let assetIdentifiers = previewAssetIdentifiers(for: cluster.kind, limit: cluster.tiles.count)
+            guard !assetIdentifiers.isEmpty else { return cluster }
+
+            let liveTiles = cluster.tiles.enumerated().map { index, tile in
+                PhotoTile(
+                    id: tile.id,
+                    symbolName: tile.symbolName,
+                    qualityScore: tile.qualityScore,
+                    isKeeper: tile.isKeeper,
+                    assetIdentifier: assetIdentifiers[safe: index]
+                )
+            }
+
+            return CleanerCluster(
+                id: cluster.id,
+                kind: cluster.kind,
+                title: cluster.title,
+                subtitle: cluster.subtitle,
+                itemCount: cluster.itemCount,
+                reclaimableMB: cluster.reclaimableMB,
+                confidence: cluster.confidence,
+                tiles: liveTiles
+            )
+        }
+    }
+
+    static func makeLiveClustersAsync(from clusters: [CleanerCluster]) async -> [CleanerCluster] {
+        await Task.detached(priority: .userInitiated) {
+            makeLiveClusters(from: clusters)
+        }.value
+    }
+
+    private static func previewAssetIdentifiers(for kind: ClusterKind, limit: Int) -> [String] {
+        switch kind {
+        case .duplicates:
+            fetchAssetIdentifiers(mediaType: .image, limit: limit, offset: 0)
+        case .similar:
+            fetchAssetIdentifiers(mediaType: .image, limit: limit, offset: 5)
+        case .screenshots:
+            fetchAssetIdentifiers(
+                mediaType: .image,
+                predicate: NSPredicate(format: "(mediaSubtype & %d) != 0", PHAssetMediaSubtype.photoScreenshot.rawValue),
+                limit: limit,
+                offset: 0
+            )
+        case .blurry:
+            fetchAssetIdentifiers(mediaType: .image, limit: limit, offset: 10)
+        case .videos:
+            fetchAssetIdentifiers(mediaType: .video, limit: limit, offset: 0)
+        }
+    }
+
+    private static func fetchAssetIdentifiers(
+        mediaType: PHAssetMediaType,
+        predicate: NSPredicate? = nil,
+        limit: Int,
+        offset: Int
+    ) -> [String] {
+        guard limit > 0 else { return [] }
+
+        let options = PHFetchOptions()
+        options.fetchLimit = limit + offset
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        options.predicate = predicate
+
+        let result = PHAsset.fetchAssets(with: mediaType, options: options)
+        var identifiers: [String] = []
+        identifiers.reserveCapacity(limit)
+
+        result.enumerateObjects { asset, index, stop in
+            guard index >= offset else { return }
+            identifiers.append(asset.localIdentifier)
+
+            if identifiers.count >= limit {
+                stop.pointee = true
+            }
+        }
+
+        return identifiers
+    }
+
     private static func map(_ status: PHAuthorizationStatus) -> PhotoLibraryAccess {
         switch status {
         case .notDetermined:
@@ -50,5 +133,11 @@ nonisolated enum PhotoLibraryService {
         @unknown default:
             .unknown
         }
+    }
+}
+
+nonisolated private extension Array {
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
     }
 }
