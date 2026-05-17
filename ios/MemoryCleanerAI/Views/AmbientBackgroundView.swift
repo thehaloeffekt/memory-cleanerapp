@@ -1,15 +1,12 @@
 import SwiftUI
 
 struct AmbientBackgroundView: View {
-    @State private var isShifted: Bool = false
-    @State private var orbitalGlow: Bool = false
-
     var body: some View {
         ZStack {
             MeshGradient(
                 width: 3,
                 height: 3,
-                points: isShifted ? shiftedPoints : basePoints,
+                points: basePoints,
                 colors: [
                     Color(red: 0.10, green: 0.085, blue: 0.030),
                     AppPalette.void,
@@ -25,19 +22,19 @@ struct AmbientBackgroundView: View {
             .ignoresSafeArea()
 
             RadialGradient(
-                colors: [AppPalette.acid.opacity(orbitalGlow ? 0.34 : 0.18), .clear],
+                colors: [AppPalette.acid.opacity(0.24), .clear],
                 center: .topTrailing,
                 startRadius: 18,
-                endRadius: orbitalGlow ? 300 : 430
+                endRadius: 380
             )
             .ignoresSafeArea()
             .blendMode(.screen)
 
             RadialGradient(
-                colors: [Color.white.opacity(orbitalGlow ? 0.12 : 0.06), .clear],
+                colors: [Color.white.opacity(0.08), .clear],
                 center: .topLeading,
                 startRadius: 10,
-                endRadius: orbitalGlow ? 260 : 360
+                endRadius: 320
             )
             .ignoresSafeArea()
             .blendMode(.softLight)
@@ -46,7 +43,7 @@ struct AmbientBackgroundView: View {
                 colors: [AppPalette.cyan.opacity(0.24), .clear],
                 center: .bottomLeading,
                 startRadius: 24,
-                endRadius: orbitalGlow ? 430 : 300
+                endRadius: 360
             )
             .ignoresSafeArea()
             .blendMode(.screen)
@@ -75,14 +72,6 @@ struct AmbientBackgroundView: View {
                 .allowsHitTesting(false)
             }
         }
-        .task {
-            withAnimation(.easeInOut(duration: 9.5).repeatForever(autoreverses: true)) {
-                isShifted = true
-            }
-            withAnimation(.easeInOut(duration: 3.6).repeatForever(autoreverses: true)) {
-                orbitalGlow = true
-            }
-        }
     }
 
     private func capsuleBand(width: CGFloat, height: CGFloat) -> some View {
@@ -106,11 +95,4 @@ struct AmbientBackgroundView: View {
         ]
     }
 
-    private var shiftedPoints: [SIMD2<Float>] {
-        [
-            SIMD2<Float>(0.00, 0.00), SIMD2<Float>(0.40, 0.10), SIMD2<Float>(1.00, 0.00),
-            SIMD2<Float>(0.08, 0.38), SIMD2<Float>(0.63, 0.43), SIMD2<Float>(0.92, 0.58),
-            SIMD2<Float>(0.00, 1.00), SIMD2<Float>(0.60, 0.90), SIMD2<Float>(1.00, 1.00)
-        ]
-    }
 }
