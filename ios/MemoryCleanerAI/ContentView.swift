@@ -1,0 +1,61 @@
+import SwiftUI
+
+struct ContentView: View {
+    @State private var viewModel = CleanerViewModel()
+    @State private var didKickoffScan: Bool = false
+
+    var body: some View {
+        @Bindable var viewModel = viewModel
+
+        NavigationStack {
+            ZStack {
+                AmbientBackgroundView()
+
+                VStack(spacing: 0) {
+                    HeaderBarView(viewModel: viewModel)
+
+                    selectedScreen
+
+                    BottomTabBarView(viewModel: viewModel)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 10)
+                }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+        }
+        .tint(AppPalette.electricMint)
+        .sheet(item: $viewModel.selectedCluster) { cluster in
+            ReviewSheetView(cluster: cluster, viewModel: viewModel)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationContentInteraction(.scrolls)
+        }
+        .task {
+            guard !didKickoffScan else { return }
+            didKickoffScan = true
+            viewModel.refreshAccess()
+            if viewModel.access.canRead {
+                await viewModel.startSmartScan()
+            }
+        }
+        .sensoryFeedback(.success, trigger: viewModel.pulseSeed)
+    }
+
+    @ViewBuilder
+    private var selectedScreen: some View {
+        switch viewModel.selectedTab {
+        case .clean:
+            DashboardView(viewModel: viewModel)
+        case .review:
+            ReviewQueueView(viewModel: viewModel)
+        case .insights:
+            InsightsView(viewModel: viewModel)
+        case .protect:
+            ProtectView(viewModel: viewModel)
+        }
+    }
+}
+
+#Preview {
+    ContentView()
+}
