@@ -56,7 +56,7 @@ struct ReviewQueueView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Review Queue")
                         .font(.system(size: 42, weight: .black, design: .rounded).width(.compressed))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppPalette.primaryText)
                     Text("Swipe-free, deliberate cleanup. Every group shows what AI would remove and what it recommends keeping.")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(AppPalette.mutedText)

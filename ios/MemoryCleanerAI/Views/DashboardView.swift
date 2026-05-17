@@ -31,10 +31,10 @@ struct DashboardView: View {
 
                     Text(heroValue)
                         .font(.system(size: 52, weight: .black, design: .rounded).width(.compressed))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppPalette.primaryText)
                         .contentTransition(.numericText())
                         .minimumScaleFactor(0.68)
-                        .shadow(color: .black.opacity(0.40), radius: 12, y: 6)
+                        .shadow(color: .black.opacity(0.44), radius: 12, y: 6)
 
                     Text(viewModel.access.displayMessage)
                         .font(.footnote.weight(.medium))
@@ -77,14 +77,14 @@ struct DashboardView: View {
                     .background(AppPalette.actionGradient, in: .rect(cornerRadius: 29, style: .continuous))
                     .overlay(alignment: .topLeading) {
                         RoundedRectangle(cornerRadius: 29, style: .continuous)
-                            .fill(.white.opacity(0.26))
+                            .fill(AppPalette.primaryText.opacity(0.18))
                             .frame(height: 20)
                             .blur(radius: 9)
                             .padding(.horizontal, 14)
                     }
                     .overlay {
                         RoundedRectangle(cornerRadius: 29, style: .continuous)
-                            .stroke(.white.opacity(0.44), lineWidth: 1)
+                            .stroke(AppPalette.primaryText.opacity(0.26), lineWidth: 1)
                     }
                     .shadow(color: AppPalette.acid.opacity(0.34), radius: 24, y: 14)
             }
@@ -137,7 +137,7 @@ struct DashboardView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("AI Cleanup Plan")
                         .font(.system(.title3, weight: .black).width(.compressed))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppPalette.primaryText)
                     Text("Biggest wins first, nothing deleted automatically")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(AppPalette.mutedText)
@@ -153,7 +153,7 @@ struct DashboardView: View {
                         .foregroundStyle(AppPalette.acid)
                         .frame(minHeight: 44)
                         .padding(.horizontal, 14)
-                        .background(.white.opacity(0.06), in: .capsule)
+                        .background(AppPalette.elevatedBase.opacity(0.70), in: .capsule)
                         .overlay {
                             Capsule().stroke(AppPalette.brightStroke.opacity(0.75), lineWidth: 1)
                         }
@@ -181,7 +181,7 @@ struct DashboardView: View {
             HStack {
                 Text("AI scan running")
                     .font(.caption.weight(.black))
-                    .foregroundStyle(.white.opacity(0.86))
+                    .foregroundStyle(AppPalette.primaryText.opacity(0.86))
                 Spacer()
                 Text(viewModel.scanProgress.formatted(.percent.precision(.fractionLength(0))))
                     .font(.caption.weight(.black))
@@ -205,7 +205,7 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("On-device review")
                     .font(.headline.weight(.black))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(AppPalette.primaryText)
                 Text("Photos stay in your library. Memory Cleaner AI only prepares safe review queues.")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(AppPalette.mutedText)
@@ -248,11 +248,11 @@ struct DashboardView: View {
                 .font(.headline.weight(.black))
                 .foregroundStyle(AppPalette.acid)
                 .frame(width: 36, height: 36)
-                .background(.white.opacity(0.065), in: .circle)
+                .background(AppPalette.elevatedBase.opacity(0.72), in: .circle)
                 .overlay { Circle().stroke(AppPalette.brightStroke.opacity(0.55), lineWidth: 1) }
             Text(value)
                 .font(.system(.headline, weight: .black).width(.condensed))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppPalette.primaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(title)

@@ -56,7 +56,7 @@ struct ProtectView: View {
 
             Text("Protect what matters")
                 .font(.system(size: 42, weight: .black, design: .rounded).width(.compressed))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppPalette.primaryText)
             Text("Memory Cleaner AI should feel trustworthy: no surprise deletion, clear review queues, and sensitive memories protected by default.")
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(AppPalette.mutedText)
@@ -77,14 +77,14 @@ struct ProtectView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Photo access")
                 .font(.system(.title3, weight: .black).width(.compressed))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppPalette.primaryText)
 
             HStack(spacing: 12) {
                 Image(systemName: viewModel.access.canRead ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .font(.title2.weight(.black))
                     .foregroundStyle(viewModel.access.canRead ? AppPalette.acid : AppPalette.warning)
                     .frame(width: 48, height: 48)
-                    .background(.white.opacity(0.065), in: .rect(cornerRadius: 17, style: .continuous))
+                    .background(AppPalette.elevatedBase.opacity(0.72), in: .rect(cornerRadius: 17, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 17, style: .continuous)
                             .stroke(AppPalette.brightStroke.opacity(0.45), lineWidth: 1)
@@ -94,7 +94,7 @@ struct ProtectView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(viewModel.access.displayTitle)
                         .font(.headline.weight(.black))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppPalette.primaryText)
                     Text(viewModel.access.displayMessage)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(AppPalette.mutedText)
@@ -113,7 +113,7 @@ struct ProtectView: View {
                     .background(AppPalette.actionGradient, in: .rect(cornerRadius: 27, style: .continuous))
                     .overlay(alignment: .topLeading) {
                         RoundedRectangle(cornerRadius: 27, style: .continuous)
-                            .fill(.white.opacity(0.24))
+                            .fill(AppPalette.primaryText.opacity(0.16))
                             .frame(height: 18)
                             .blur(radius: 8)
                             .padding(.horizontal, 14)
@@ -146,7 +146,7 @@ struct ProtectView: View {
             HStack {
                 Text("Refreshing access and scan results")
                     .font(.caption.weight(.black))
-                    .foregroundStyle(.white.opacity(0.86))
+                    .foregroundStyle(AppPalette.primaryText.opacity(0.86))
                 Spacer()
                 Text(viewModel.scanProgress.formatted(.percent.precision(.fractionLength(0))))
                     .font(.caption.weight(.black))
@@ -156,7 +156,7 @@ struct ProtectView: View {
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(.white.opacity(0.10))
+                        .fill(AppPalette.divider.opacity(0.44))
                     Capsule()
                         .fill(AppPalette.actionGradient)
                         .frame(width: max(18, geometry.size.width * viewModel.scanProgress))
@@ -174,7 +174,7 @@ struct ProtectView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Protected categories")
                 .font(.system(.title3, weight: .black).width(.compressed))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppPalette.primaryText)
 
             ForEach(memories, id: \.id) { memory in
                 Button {
@@ -193,7 +193,7 @@ struct ProtectView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(memory.title)
                                 .font(.headline.weight(.black))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(AppPalette.primaryText)
                             Text(memory.subtitle)
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(AppPalette.mutedText)
@@ -203,7 +203,7 @@ struct ProtectView: View {
 
                         Image(systemName: viewModel.protectedMemoryIDs.contains(memory.id) ? "checkmark.circle.fill" : "circle")
                             .font(.title3.weight(.black))
-                            .foregroundStyle(viewModel.protectedMemoryIDs.contains(memory.id) ? AppPalette.acid : .white.opacity(0.42))
+                            .foregroundStyle(viewModel.protectedMemoryIDs.contains(memory.id) ? AppPalette.acid : AppPalette.disabledIcon)
                             .symbolEffect(.pulse, value: viewModel.protectedMemoryIDs.contains(memory.id))
                     }
                     .padding(14)
@@ -220,7 +220,7 @@ struct ProtectView: View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Founder-grade trust layer", systemImage: "lock.rotation")
                 .font(.headline.weight(.black))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppPalette.primaryText)
             Text("This first version presents a realistic on-device cleanup workflow. A production release can connect these queues to full Photos deletion APIs, subscription limits, and deeper visual similarity scoring.")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(AppPalette.mutedText)

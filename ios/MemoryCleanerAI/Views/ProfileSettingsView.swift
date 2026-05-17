@@ -41,7 +41,7 @@ struct ProfileSettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Profile & Settings")
                         .font(.system(size: 42, weight: .black, design: .rounded).width(.compressed))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppPalette.primaryText)
                         .lineLimit(2)
                         .minimumScaleFactor(0.74)
                     Text("No account required. Manage app info, privacy, terms, and photo access in one place.")
@@ -72,7 +72,7 @@ struct ProfileSettingsView: View {
         VStack(alignment: .leading, spacing: 14) {
             Label("App information", systemImage: "app.badge.checkmark.fill")
                 .font(.system(.title3, weight: .black).width(.compressed))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppPalette.primaryText)
 
             infoRow(title: "App name", value: "Memory Cleaner AI", systemImage: "sparkles")
             infoRow(title: "Version", value: appVersionText, systemImage: "number.circle.fill")
@@ -87,7 +87,7 @@ struct ProfileSettingsView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Legal")
                 .font(.system(.title3, weight: .black).width(.compressed))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppPalette.primaryText)
 
             expandablePolicy(
                 id: "privacy",
@@ -121,7 +121,7 @@ struct ProfileSettingsView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Support")
                 .font(.system(.title3, weight: .black).width(.compressed))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppPalette.primaryText)
 
             infoRow(title: "Contact", value: "Add your support email in App Store Connect before release.", systemImage: "envelope.fill")
             infoRow(title: "Feedback", value: "Use App Store reviews or your support channel for feature requests and bug reports.", systemImage: "bubble.left.and.bubble.right.fill")
@@ -135,14 +135,14 @@ struct ProfileSettingsView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Photo access & data controls")
                 .font(.system(.title3, weight: .black).width(.compressed))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppPalette.primaryText)
 
             HStack(spacing: 12) {
                 Image(systemName: viewModel.access.canRead ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                     .font(.title2.weight(.black))
                     .foregroundStyle(viewModel.access.canRead ? AppPalette.acid : AppPalette.warning)
                     .frame(width: 46, height: 46)
-                    .background(.white.opacity(0.065), in: .rect(cornerRadius: 17, style: .continuous))
+                    .background(AppPalette.elevatedBase.opacity(0.72), in: .rect(cornerRadius: 17, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 17, style: .continuous)
                             .stroke(AppPalette.brightStroke.opacity(0.45), lineWidth: 1)
@@ -151,7 +151,7 @@ struct ProfileSettingsView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(viewModel.access.displayTitle)
                         .font(.headline.weight(.black))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppPalette.primaryText)
                     Text(viewModel.access.displayMessage)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(AppPalette.mutedText)
@@ -176,7 +176,7 @@ struct ProfileSettingsView: View {
                     .background(AppPalette.actionGradient, in: .rect(cornerRadius: 27, style: .continuous))
                     .overlay(alignment: .topLeading) {
                         RoundedRectangle(cornerRadius: 27, style: .continuous)
-                            .fill(.white.opacity(0.24))
+                            .fill(AppPalette.primaryText.opacity(0.16))
                             .frame(height: 18)
                             .blur(radius: 8)
                             .padding(.horizontal, 14)
@@ -237,7 +237,7 @@ struct ProfileSettingsView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
             .background(AppPalette.actionGradient, in: .capsule)
-            .overlay { Capsule().stroke(.white.opacity(0.34), lineWidth: 1) }
+            .overlay { Capsule().stroke(AppPalette.primaryText.opacity(0.24), lineWidth: 1) }
             .shadow(color: AppPalette.acid.opacity(0.18), radius: 10, y: 6)
     }
 
@@ -256,7 +256,7 @@ struct ProfileSettingsView: View {
                     .foregroundStyle(AppPalette.acid)
                 Text(value)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.88))
+                    .foregroundStyle(AppPalette.primaryText.opacity(0.88))
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -286,7 +286,7 @@ struct ProfileSettingsView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(title)
                             .font(.headline.weight(.black))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(AppPalette.primaryText)
                         Text(subtitle)
                             .font(.caption.weight(.medium))
                             .foregroundStyle(AppPalette.mutedText)
@@ -298,7 +298,7 @@ struct ProfileSettingsView: View {
                         .font(.caption.weight(.black))
                         .foregroundStyle(AppPalette.acid.opacity(0.86))
                         .frame(width: 32, height: 32)
-                        .background(.white.opacity(0.055), in: .circle)
+                        .background(AppPalette.elevatedBase.opacity(0.66), in: .circle)
                         .rotationEffect(.degrees(isExpanded ? 180 : 0))
                 }
             }
@@ -308,10 +308,10 @@ struct ProfileSettingsView: View {
                 Text(bodyText)
                     .font(.footnote.weight(.medium))
                     .lineSpacing(4)
-                    .foregroundStyle(.white.opacity(0.78))
+                    .foregroundStyle(AppPalette.primaryText.opacity(0.78))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(14)
-                    .background(.black.opacity(0.24), in: .rect(cornerRadius: 18, style: .continuous))
+                    .background(AppPalette.background.opacity(0.72), in: .rect(cornerRadius: 18, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
                             .stroke(AppPalette.brightStroke.opacity(0.30), lineWidth: 1)

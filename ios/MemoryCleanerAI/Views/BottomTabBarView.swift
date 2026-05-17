@@ -26,7 +26,7 @@ struct BottomTabBarView: View {
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 50)
                     .padding(.vertical, 6)
-                    .foregroundStyle(isSelected ? AppPalette.ink : .white.opacity(0.58))
+                    .foregroundStyle(isSelected ? AppPalette.ink : AppPalette.mutedIcon)
                     .background {
                         if isSelected {
                             RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -34,19 +34,19 @@ struct BottomTabBarView: View {
                                 .shadow(color: AppPalette.acid.opacity(0.40), radius: 20, y: 10)
                                 .overlay(alignment: .topLeading) {
                                     RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                        .fill(.white.opacity(0.24))
+                                        .fill(AppPalette.primaryText.opacity(0.18))
                                         .frame(height: 16)
                                         .blur(radius: 8)
                                         .padding(.horizontal, 7)
                                 }
                         } else {
                             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                .fill(.white.opacity(0.025))
+                                .fill(AppPalette.elevatedBase.opacity(0.42))
                         }
                     }
                     .overlay {
                         RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .stroke(isSelected ? .white.opacity(0.36) : .white.opacity(0.07), lineWidth: 1)
+                            .stroke(isSelected ? AppPalette.primaryText.opacity(0.28) : AppPalette.border.opacity(0.42), lineWidth: 1)
                     }
                     .scaleEffect(isSelected ? 1.025 : 1.0)
                     .offset(y: isSelected ? -2 : 0)
@@ -59,13 +59,13 @@ struct BottomTabBarView: View {
             }
         }
         .padding(8)
-        .background(.black.opacity(0.34), in: .rect(cornerRadius: 34, style: .continuous))
+        .background(AppPalette.background.opacity(0.88), in: .rect(cornerRadius: 34, style: .continuous))
         .liquidNavigationSurface(cornerRadius: 34)
         .overlay {
             RoundedRectangle(cornerRadius: 34, style: .continuous)
                 .stroke(
                     LinearGradient(
-                        colors: [.white.opacity(0.22), .white.opacity(0.055), AppPalette.acid.opacity(0.24)],
+                        colors: [AppPalette.border.opacity(0.95), AppPalette.divider.opacity(0.42), AppPalette.acid.opacity(0.22)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),

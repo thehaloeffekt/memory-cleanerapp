@@ -19,7 +19,7 @@ struct SecureLoadingCardView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(title)
                     .font(.headline.weight(.black))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(AppPalette.primaryText)
                 Text(subtitle)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(AppPalette.mutedText)

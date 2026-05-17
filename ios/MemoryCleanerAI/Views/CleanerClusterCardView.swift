@@ -18,7 +18,7 @@ struct CleanerClusterCardView: View, Equatable {
                     HStack(spacing: 8) {
                         Text(cluster.title)
                             .font(.system(.headline, weight: .black).width(.condensed))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(AppPalette.primaryText)
                             .lineLimit(1)
                         if isReviewed {
                             Image(systemName: "checkmark.seal.fill")
@@ -49,8 +49,8 @@ struct CleanerClusterCardView: View, Equatable {
                     .font(.caption.weight(.black))
                     .foregroundStyle(AppPalette.acid.opacity(0.80))
                     .frame(width: 32, height: 32)
-                    .background(.white.opacity(0.055), in: .circle)
-                    .overlay { Circle().stroke(.white.opacity(0.08), lineWidth: 1) }
+                    .background(AppPalette.elevatedBase.opacity(0.62), in: .circle)
+                    .overlay { Circle().stroke(AppPalette.border.opacity(0.50), lineWidth: 1) }
             }
             .padding(14)
             .memoryCard(cornerRadius: 26)
@@ -72,7 +72,7 @@ struct CleanerClusterCardView: View, Equatable {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: [kindColor.opacity(0.30), .white.opacity(0.07), .black.opacity(0.18)],
+                        colors: [kindColor.opacity(0.24), AppPalette.elevatedBase.opacity(0.76), AppPalette.background.opacity(0.80)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -110,13 +110,13 @@ struct CleanerClusterCardView: View, Equatable {
         case .duplicates:
             AppPalette.acid
         case .similar:
-            AppPalette.cyan
+            AppPalette.yellowGlow
         case .screenshots:
             AppPalette.electricMint
         case .blurry:
-            AppPalette.warning
+            AppPalette.acid.opacity(0.88)
         case .videos:
-            Color(red: 1.0, green: 0.46, blue: 0.18)
+            AppPalette.amberShadow
         }
     }
 }

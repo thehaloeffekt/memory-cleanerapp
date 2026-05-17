@@ -8,7 +8,7 @@ struct AnimatedScanLineView: View {
     var body: some View {
         GeometryReader { geometry in
             RoundedRectangle(cornerRadius: height / 2, style: .continuous)
-                .fill(.white.opacity(0.08))
+                .fill(AppPalette.divider.opacity(0.42))
                 .overlay(alignment: .leading) {
                     RoundedRectangle(cornerRadius: height / 2, style: .continuous)
                         .fill(AppPalette.actionGradient)

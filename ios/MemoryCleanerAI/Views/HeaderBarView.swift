@@ -12,7 +12,7 @@ struct HeaderBarView: View {
                     Text("Memory Cleaner AI")
                         .font(.system(.title3, weight: .black).width(.compressed))
                         .kerning(0.15)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppPalette.primaryText)
                         .lineLimit(1)
                         .minimumScaleFactor(0.78)
 
@@ -38,7 +38,7 @@ struct HeaderBarView: View {
                 .foregroundStyle(AppPalette.acid)
                 .frame(minHeight: 44)
                 .padding(.horizontal, 14)
-                .background(.white.opacity(0.055), in: .capsule)
+                .background(AppPalette.elevatedBase.opacity(0.70), in: .capsule)
                 .background(.ultraThinMaterial, in: .capsule)
                 .overlay {
                     Capsule()
@@ -59,7 +59,7 @@ struct HeaderBarView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: [Color.white.opacity(0.09), Color.white.opacity(0.035), AppPalette.acid.opacity(0.11)],
+                        colors: [AppPalette.elevatedBase.opacity(0.94), AppPalette.cardBase.opacity(0.78), AppPalette.acid.opacity(0.12)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -77,11 +77,11 @@ struct HeaderBarView: View {
                     Text("I")
                 }
                 .font(.system(size: 13, weight: .black, design: .rounded))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppPalette.primaryText)
 
                 HStack(spacing: 2) {
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(.white)
+                        .fill(AppPalette.primaryText)
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
                         .fill(AppPalette.graphite)
                     RoundedRectangle(cornerRadius: 2, style: .continuous)

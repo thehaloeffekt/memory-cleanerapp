@@ -11,8 +11,8 @@ struct PhotoGridLoadingView: View {
                         LinearGradient(
                             colors: [
                                 AppPalette.acid.opacity(index == 0 ? 0.18 : 0.08),
-                                .white.opacity(0.055),
-                                .black.opacity(0.22)
+                                AppPalette.elevatedBase.opacity(0.64),
+                                AppPalette.background.opacity(0.82)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
@@ -21,14 +21,14 @@ struct PhotoGridLoadingView: View {
                     .aspectRatio(0.78, contentMode: .fit)
                     .overlay(alignment: .topTrailing) {
                         Circle()
-                            .fill(index.isMultiple(of: 2) ? AppPalette.acid.opacity(0.20) : .white.opacity(0.12))
+                            .fill(index.isMultiple(of: 2) ? AppPalette.acid.opacity(0.18) : AppPalette.mutedIcon.opacity(0.24))
                             .frame(width: 20, height: 20)
                             .padding(10)
                     }
                     .overlay {
                         Image(systemName: index.isMultiple(of: 3) ? "photo.fill" : "sparkles")
                             .font(.title3.weight(.black))
-                            .foregroundStyle(.white.opacity(0.26))
+                            .foregroundStyle(AppPalette.secondaryText.opacity(0.34))
                     }
             }
         }

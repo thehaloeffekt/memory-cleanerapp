@@ -13,9 +13,9 @@ struct LoadingShimmerModifier: ViewModifier {
                         LinearGradient(
                             colors: [
                                 .clear,
-                                AppPalette.cyan.opacity(0.20),
-                                .white.opacity(0.30),
-                                AppPalette.acid.opacity(0.18),
+                                AppPalette.yellowGlow.opacity(0.16),
+                                AppPalette.acid.opacity(0.24),
+                                AppPalette.primaryText.opacity(0.08),
                                 .clear
                             ],
                             startPoint: .topLeading,

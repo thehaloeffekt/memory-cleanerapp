@@ -32,7 +32,7 @@ struct InsightsView: View {
                 VStack(alignment: .leading, spacing: 7) {
                     Text("Storage Map")
                         .font(.system(size: 42, weight: .black, design: .rounded).width(.compressed))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppPalette.primaryText)
                     Text("Your photo library is the fastest place to recover space.")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(AppPalette.mutedText)
@@ -74,7 +74,7 @@ struct InsightsView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Cleaner rhythm")
                 .font(.system(.title3, weight: .black).width(.compressed))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppPalette.primaryText)
             ForEach(["Today: Review duplicate saves", "Friday: Clear screenshots", "Monthly: Inspect large videos"], id: \.self) { item in
                 HStack(spacing: 12) {
                     ZStack {
@@ -88,7 +88,7 @@ struct InsightsView: View {
                     }
                     Text(item)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.86))
+                        .foregroundStyle(AppPalette.primaryText.opacity(0.86))
                     Spacer()
                 }
             }
@@ -110,7 +110,7 @@ struct InsightsView: View {
                 HStack {
                     Text(insight.title)
                         .font(.headline.weight(.black))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(AppPalette.primaryText)
                     Spacer()
                     Text(insight.value)
                         .font(.system(.headline, weight: .black).width(.condensed))
@@ -137,7 +137,7 @@ struct InsightsView: View {
     private func loadingPill(width: CGFloat) -> some View {
         VStack(spacing: 6) {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(.white.opacity(0.16))
+                .fill(AppPalette.mutedIcon.opacity(0.36))
                 .frame(width: width, height: 14)
             RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(AppPalette.acid.opacity(0.16))
@@ -152,7 +152,7 @@ struct InsightsView: View {
         VStack(spacing: 4) {
             Text(value)
                 .font(.system(.headline, weight: .black).width(.condensed))
-                .foregroundStyle(.white)
+                .foregroundStyle(AppPalette.primaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.72)
             Text(title)

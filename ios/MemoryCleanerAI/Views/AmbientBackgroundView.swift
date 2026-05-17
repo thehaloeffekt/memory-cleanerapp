@@ -8,21 +8,21 @@ struct AmbientBackgroundView: View {
                 height: 3,
                 points: basePoints,
                 colors: [
-                    Color(red: 0.10, green: 0.085, blue: 0.030),
+                    AppPalette.deepBackground,
+                    AppPalette.background,
+                    AppPalette.secondaryBackground,
                     AppPalette.void,
-                    Color(red: 0.20, green: 0.15, blue: 0.035),
-                    AppPalette.carbon,
-                    Color(red: 0.045, green: 0.044, blue: 0.035),
-                    Color(red: 0.24, green: 0.17, blue: 0.025),
+                    AppPalette.background,
+                    AppPalette.cardBase.opacity(0.72),
                     AppPalette.void,
-                    Color(red: 0.025, green: 0.024, blue: 0.020),
-                    Color(red: 0.54, green: 0.36, blue: 0.005)
+                    AppPalette.background,
+                    AppPalette.amberShadow.opacity(0.42)
                 ]
             )
             .ignoresSafeArea()
 
             RadialGradient(
-                colors: [AppPalette.acid.opacity(0.24), .clear],
+                colors: [AppPalette.acid.opacity(0.16), .clear],
                 center: .topTrailing,
                 startRadius: 18,
                 endRadius: 380
@@ -31,7 +31,7 @@ struct AmbientBackgroundView: View {
             .blendMode(.screen)
 
             RadialGradient(
-                colors: [Color.white.opacity(0.08), .clear],
+                colors: [AppPalette.primaryText.opacity(0.035), .clear],
                 center: .topLeading,
                 startRadius: 10,
                 endRadius: 320
@@ -40,7 +40,7 @@ struct AmbientBackgroundView: View {
             .blendMode(.softLight)
 
             RadialGradient(
-                colors: [AppPalette.cyan.opacity(0.24), .clear],
+                colors: [AppPalette.yellowGlow.opacity(0.14), .clear],
                 center: .bottomLeading,
                 startRadius: 24,
                 endRadius: 360
@@ -49,7 +49,7 @@ struct AmbientBackgroundView: View {
             .blendMode(.screen)
 
             LinearGradient(
-                colors: [.black.opacity(0.06), .black.opacity(0.36), .black.opacity(0.82)],
+                colors: [.black.opacity(0.10), .black.opacity(0.42), .black.opacity(0.90)],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -78,7 +78,7 @@ struct AmbientBackgroundView: View {
         Capsule()
             .stroke(
                 LinearGradient(
-                    colors: [.clear, AppPalette.acid.opacity(0.28), .white.opacity(0.10), .clear],
+                    colors: [.clear, AppPalette.acid.opacity(0.20), AppPalette.primaryText.opacity(0.055), .clear],
                     startPoint: .leading,
                     endPoint: .trailing
                 ),
