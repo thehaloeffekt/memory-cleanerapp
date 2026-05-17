@@ -27,7 +27,7 @@ struct ContentView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
         }
-        .tint(AppPalette.electricMint)
+        .tint(AppPalette.acid)
         .sheet(item: $viewModel.selectedCluster) { cluster in
             ReviewSheetView(cluster: cluster, viewModel: viewModel)
                 .presentationDetents([.medium, .large])

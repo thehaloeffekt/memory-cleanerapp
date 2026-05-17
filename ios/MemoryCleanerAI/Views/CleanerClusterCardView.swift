@@ -43,9 +43,10 @@ struct CleanerClusterCardView: View {
 
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.black))
-                    .foregroundStyle(.white.opacity(0.58))
+                    .foregroundStyle(AppPalette.acid.opacity(0.80))
                     .frame(width: 32, height: 32)
-                    .background(.white.opacity(0.07), in: .circle)
+                    .background(.white.opacity(0.055), in: .circle)
+                    .overlay { Circle().stroke(.white.opacity(0.08), lineWidth: 1) }
             }
             .padding(14)
             .memoryCard(cornerRadius: 26)
@@ -54,11 +55,11 @@ struct CleanerClusterCardView: View {
                     .fill(kindColor)
                     .frame(width: isReviewed ? 46 : 88, height: 3)
                     .padding(.leading, 24)
-                    .shadow(color: kindColor.opacity(0.45), radius: 10)
+                    .shadow(color: kindColor.opacity(0.52), radius: 11)
             }
             .opacity(isReviewed ? 0.62 : 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PremiumPressButtonStyle())
         .accessibilityLabel("Review \(cluster.title), \(cluster.reclaimableMB.storageFormatted) reclaimable")
     }
 
@@ -67,20 +68,21 @@ struct CleanerClusterCardView: View {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: [kindColor.opacity(0.34), .white.opacity(0.08), .black.opacity(0.10)],
+                        colors: [kindColor.opacity(0.30), .white.opacity(0.07), .black.opacity(0.18)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                 )
                 .overlay {
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .stroke(.white.opacity(0.16), lineWidth: 1)
+                        .stroke(kindColor.opacity(0.36), lineWidth: 1)
                 }
-                .shadow(color: kindColor.opacity(0.22), radius: 18, y: 10)
+                .shadow(color: kindColor.opacity(0.24), radius: 18, y: 10)
                 .frame(width: 60, height: 60)
             Image(systemName: iconName)
                 .font(.title2.weight(.black))
-                .foregroundStyle(.white)
+                .foregroundStyle(kindColor)
+                .shadow(color: kindColor.opacity(0.50), radius: 8)
         }
     }
 
@@ -102,15 +104,15 @@ struct CleanerClusterCardView: View {
     private var kindColor: Color {
         switch cluster.kind {
         case .duplicates:
-            AppPalette.electricMint
+            AppPalette.acid
         case .similar:
             AppPalette.cyan
         case .screenshots:
-            AppPalette.acid
+            AppPalette.electricMint
         case .blurry:
             AppPalette.warning
         case .videos:
-            Color(red: 1.0, green: 0.22, blue: 0.56)
+            Color(red: 1.0, green: 0.46, blue: 0.18)
         }
     }
 }

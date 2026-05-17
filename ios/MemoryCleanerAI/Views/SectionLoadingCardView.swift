@@ -14,10 +14,10 @@ struct SectionLoadingCardView: View {
                         .font(.caption.weight(.black))
                         .foregroundStyle(AppPalette.acid)
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(.white.opacity(0.20))
+                        .fill(.white.opacity(0.18))
                         .frame(width: 190, height: 14)
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(.white.opacity(0.12))
+                        .fill(AppPalette.acid.opacity(0.13))
                         .frame(width: 250, height: 10)
                 }
             }
@@ -26,10 +26,10 @@ struct SectionLoadingCardView: View {
                 HStack(spacing: 10) {
                     ForEach(0..<3, id: \.self) { index in
                         RoundedRectangle(cornerRadius: 19, style: .continuous)
-                            .fill(index == 1 ? AppPalette.acid.opacity(0.16) : .white.opacity(0.10))
+                            .fill(index == 1 ? AppPalette.acid.opacity(0.18) : .white.opacity(0.075))
                             .overlay {
                                 RoundedRectangle(cornerRadius: 19, style: .continuous)
-                                    .stroke(.white.opacity(0.08), lineWidth: 1)
+                                    .stroke(index == 1 ? AppPalette.brightStroke : .white.opacity(0.07), lineWidth: 1)
                             }
                             .frame(maxWidth: .infinity)
                             .frame(height: 54)
@@ -40,16 +40,17 @@ struct SectionLoadingCardView: View {
             ForEach(0..<rowCount, id: \.self) { index in
                 HStack(spacing: 14) {
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(index == 0 ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.electricBlue.opacity(0.18), .white.opacity(0.07)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .fill(index == 0 ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.acid.opacity(0.16), .white.opacity(0.05)], startPoint: .topLeading, endPoint: .bottomTrailing))
                         .frame(width: 58, height: 58)
+                        .shadow(color: AppPalette.acid.opacity(index == 0 ? 0.22 : 0.08), radius: 14, y: 7)
 
                     VStack(alignment: .leading, spacing: 8) {
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(.white.opacity(0.20))
+                            .fill(.white.opacity(0.18))
                             .frame(height: 13)
                             .frame(maxWidth: index == 1 ? 160 : 210)
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(.white.opacity(0.11))
+                            .fill(.white.opacity(0.10))
                             .frame(height: 10)
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(AppPalette.acid.opacity(0.18))
@@ -57,10 +58,10 @@ struct SectionLoadingCardView: View {
                     }
                 }
                 .padding(14)
-                .background(.white.opacity(0.055), in: .rect(cornerRadius: 24, style: .continuous))
+                .background(.white.opacity(0.045), in: .rect(cornerRadius: 24, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .stroke(.white.opacity(0.08), lineWidth: 1)
+                        .stroke(.white.opacity(0.07), lineWidth: 1)
                 }
             }
         }

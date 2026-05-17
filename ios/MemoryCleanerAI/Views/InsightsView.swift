@@ -30,7 +30,7 @@ struct InsightsView: View {
             HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 7) {
                     Text("Storage Map")
-                        .font(.system(.largeTitle, weight: .black).width(.compressed))
+                        .font(.system(size: 42, weight: .black, design: .rounded).width(.compressed))
                         .foregroundStyle(.white)
                     Text("Your photo library is the fastest place to recover space.")
                         .font(.subheadline.weight(.medium))
@@ -60,10 +60,10 @@ struct InsightsView: View {
         .padding(20)
         .background(alignment: .topTrailing) {
             RoundedRectangle(cornerRadius: 90, style: .continuous)
-                .fill(AppPalette.electricBlue.opacity(0.24))
+                .fill(AppPalette.acid.opacity(0.23))
                 .frame(width: 210, height: 118)
                 .rotationEffect(.degrees(-18))
-                .blur(radius: 26)
+                .blur(radius: 28)
                 .offset(x: 64, y: -42)
         }
         .memoryCard(cornerRadius: 34)
@@ -83,6 +83,7 @@ struct InsightsView: View {
                         Circle()
                             .fill(AppPalette.acid)
                             .frame(width: 8, height: 8)
+                            .shadow(color: AppPalette.acid.opacity(0.45), radius: 8)
                     }
                     Text(item)
                         .font(.subheadline.weight(.semibold))
@@ -102,7 +103,7 @@ struct InsightsView: View {
                 .foregroundStyle(AppPalette.ink)
                 .frame(width: 50, height: 50)
                 .background(AppPalette.actionGradient, in: .rect(cornerRadius: 18, style: .continuous))
-                .shadow(color: AppPalette.acid.opacity(0.22), radius: 14, y: 8)
+                .shadow(color: AppPalette.acid.opacity(0.24), radius: 14, y: 8)
 
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
@@ -117,6 +118,7 @@ struct InsightsView: View {
                 ProgressView(value: insight.progress)
                     .tint(AppPalette.acid)
                     .scaleEffect(x: 1, y: 1.15, anchor: .center)
+                    .shadow(color: AppPalette.acid.opacity(0.22), radius: 8)
                 Text(insight.caption)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(AppPalette.mutedText)
@@ -133,10 +135,10 @@ struct InsightsView: View {
     private func loadingPill(width: CGFloat) -> some View {
         VStack(spacing: 6) {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(.white.opacity(0.18))
+                .fill(.white.opacity(0.16))
                 .frame(width: width, height: 14)
             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(AppPalette.acid.opacity(0.14))
+                .fill(AppPalette.acid.opacity(0.16))
                 .frame(width: 46, height: 9)
         }
         .frame(maxWidth: .infinity)

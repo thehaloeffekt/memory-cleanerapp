@@ -31,7 +31,7 @@ struct ReviewQueueView: View {
                                 .foregroundStyle(AppPalette.acid)
                                 .premiumGlassControl(cornerRadius: 27)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PremiumPressButtonStyle())
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     }
                 }
@@ -53,7 +53,7 @@ struct ReviewQueueView: View {
             HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Review Queue")
-                        .font(.system(.largeTitle, weight: .black).width(.compressed))
+                        .font(.system(size: 42, weight: .black, design: .rounded).width(.compressed))
                         .foregroundStyle(.white)
                     Text("Swipe-free, deliberate cleanup. Every group shows what AI would remove and what it recommends keeping.")
                         .font(.subheadline.weight(.medium))
@@ -73,11 +73,12 @@ struct ReviewQueueView: View {
             ProgressView(value: Double(viewModel.reviewedCount), total: Double(viewModel.clusters.count))
                 .tint(AppPalette.acid)
                 .scaleEffect(x: 1, y: 1.18, anchor: .center)
+                .shadow(color: AppPalette.acid.opacity(0.25), radius: 8)
         }
         .padding(20)
         .background(alignment: .topTrailing) {
             Circle()
-                .fill(AppPalette.cyan.opacity(0.22))
+                .fill(AppPalette.acid.opacity(0.23))
                 .frame(width: 160, height: 160)
                 .blur(radius: 34)
                 .offset(x: 64, y: -66)

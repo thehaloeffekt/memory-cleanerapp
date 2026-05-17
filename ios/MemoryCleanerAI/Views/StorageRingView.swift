@@ -11,18 +11,18 @@ struct StorageRingView: View {
             Circle()
                 .fill(
                     RadialGradient(
-                        colors: [AppPalette.electricBlue.opacity(0.16), .clear],
+                        colors: [AppPalette.acid.opacity(0.18), .black.opacity(0.20), .clear],
                         center: .center,
-                        startRadius: 12,
-                        endRadius: size * 0.46
+                        startRadius: 4,
+                        endRadius: size * 0.52
                     )
                 )
 
             Circle()
-                .stroke(.white.opacity(0.09), lineWidth: lineWidth)
+                .stroke(.white.opacity(0.08), lineWidth: lineWidth)
                 .overlay {
                     Circle()
-                        .stroke(.white.opacity(0.05), style: StrokeStyle(lineWidth: 1, dash: [2, 8]))
+                        .stroke(AppPalette.acid.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [3, 8]))
                         .padding(lineWidth * 1.35)
                 }
 
@@ -30,14 +30,14 @@ struct StorageRingView: View {
                 .trim(from: 0, to: max(0.03, min(1, progress)))
                 .stroke(
                     AngularGradient(
-                        colors: [tint, AppPalette.cyan, AppPalette.acid, tint],
+                        colors: [AppPalette.acid, .white, AppPalette.cyan, AppPalette.acid],
                         center: .center
                     ),
                     style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))
-                .shadow(color: tint.opacity(0.46), radius: 22)
-                .shadow(color: AppPalette.acid.opacity(0.18), radius: 12)
+                .shadow(color: AppPalette.acid.opacity(0.58), radius: 20)
+                .shadow(color: .white.opacity(0.16), radius: 8)
                 .animation(.spring(response: 0.7, dampingFraction: 0.82), value: progress)
         }
         .frame(width: size, height: size)

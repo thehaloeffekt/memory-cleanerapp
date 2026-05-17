@@ -11,39 +11,48 @@ struct AmbientBackgroundView: View {
                 height: 3,
                 points: isShifted ? shiftedPoints : basePoints,
                 colors: [
-                    AppPalette.electricBlue,
-                    AppPalette.royalBlue,
+                    Color(red: 0.10, green: 0.085, blue: 0.030),
                     AppPalette.void,
-                    Color(red: 0.02, green: 0.16, blue: 0.52),
-                    AppPalette.midnight,
-                    Color(red: 0.00, green: 0.42, blue: 0.76),
+                    Color(red: 0.20, green: 0.15, blue: 0.035),
+                    AppPalette.carbon,
+                    Color(red: 0.045, green: 0.044, blue: 0.035),
+                    Color(red: 0.24, green: 0.17, blue: 0.025),
                     AppPalette.void,
-                    Color(red: 0.015, green: 0.03, blue: 0.09),
-                    AppPalette.cyan.opacity(0.78)
+                    Color(red: 0.025, green: 0.024, blue: 0.020),
+                    Color(red: 0.54, green: 0.36, blue: 0.005)
                 ]
             )
             .ignoresSafeArea()
 
             RadialGradient(
-                colors: [AppPalette.acid.opacity(orbitalGlow ? 0.30 : 0.18), .clear],
+                colors: [AppPalette.acid.opacity(orbitalGlow ? 0.34 : 0.18), .clear],
                 center: .topTrailing,
                 startRadius: 18,
-                endRadius: orbitalGlow ? 330 : 460
+                endRadius: orbitalGlow ? 300 : 430
             )
             .ignoresSafeArea()
             .blendMode(.screen)
 
             RadialGradient(
-                colors: [AppPalette.cyan.opacity(0.42), .clear],
+                colors: [Color.white.opacity(orbitalGlow ? 0.12 : 0.06), .clear],
+                center: .topLeading,
+                startRadius: 10,
+                endRadius: orbitalGlow ? 260 : 360
+            )
+            .ignoresSafeArea()
+            .blendMode(.softLight)
+
+            RadialGradient(
+                colors: [AppPalette.cyan.opacity(0.24), .clear],
                 center: .bottomLeading,
-                startRadius: 22,
-                endRadius: orbitalGlow ? 420 : 300
+                startRadius: 24,
+                endRadius: orbitalGlow ? 430 : 300
             )
             .ignoresSafeArea()
             .blendMode(.screen)
 
             LinearGradient(
-                colors: [.black.opacity(0.05), .black.opacity(0.18), .black.opacity(0.58)],
+                colors: [.black.opacity(0.06), .black.opacity(0.36), .black.opacity(0.82)],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -51,26 +60,26 @@ struct AmbientBackgroundView: View {
 
             GeometryReader { geometry in
                 ZStack {
-                    capsuleBand(width: geometry.size.width * 0.82, height: geometry.size.height * 0.18)
-                        .rotationEffect(.degrees(-24))
-                        .offset(x: -geometry.size.width * 0.30, y: -geometry.size.height * 0.20)
-                    capsuleBand(width: geometry.size.width * 0.95, height: geometry.size.height * 0.16)
-                        .rotationEffect(.degrees(16))
-                        .offset(x: geometry.size.width * 0.24, y: geometry.size.height * 0.08)
-                    capsuleBand(width: geometry.size.width * 0.72, height: geometry.size.height * 0.12)
+                    capsuleBand(width: geometry.size.width * 0.88, height: geometry.size.height * 0.13)
+                        .rotationEffect(.degrees(-21))
+                        .offset(x: -geometry.size.width * 0.36, y: -geometry.size.height * 0.17)
+                    capsuleBand(width: geometry.size.width * 0.96, height: geometry.size.height * 0.12)
+                        .rotationEffect(.degrees(14))
+                        .offset(x: geometry.size.width * 0.24, y: geometry.size.height * 0.10)
+                    capsuleBand(width: geometry.size.width * 0.74, height: geometry.size.height * 0.10)
                         .rotationEffect(.degrees(-18))
-                        .offset(x: -geometry.size.width * 0.14, y: geometry.size.height * 0.36)
+                        .offset(x: -geometry.size.width * 0.18, y: geometry.size.height * 0.38)
                 }
-                .opacity(0.22)
-                .blur(radius: 1.5)
+                .opacity(0.24)
+                .blur(radius: 1.2)
                 .allowsHitTesting(false)
             }
         }
         .task {
-            withAnimation(.easeInOut(duration: 8.5).repeatForever(autoreverses: true)) {
+            withAnimation(.easeInOut(duration: 9.5).repeatForever(autoreverses: true)) {
                 isShifted = true
             }
-            withAnimation(.easeInOut(duration: 3.8).repeatForever(autoreverses: true)) {
+            withAnimation(.easeInOut(duration: 3.6).repeatForever(autoreverses: true)) {
                 orbitalGlow = true
             }
         }
@@ -80,7 +89,7 @@ struct AmbientBackgroundView: View {
         Capsule()
             .stroke(
                 LinearGradient(
-                    colors: [.white.opacity(0.0), .white.opacity(0.28), AppPalette.electricBlue.opacity(0.08), .clear],
+                    colors: [.clear, AppPalette.acid.opacity(0.28), .white.opacity(0.10), .clear],
                     startPoint: .leading,
                     endPoint: .trailing
                 ),
@@ -99,8 +108,8 @@ struct AmbientBackgroundView: View {
 
     private var shiftedPoints: [SIMD2<Float>] {
         [
-            SIMD2<Float>(0.00, 0.00), SIMD2<Float>(0.38, 0.10), SIMD2<Float>(1.00, 0.00),
-            SIMD2<Float>(0.09, 0.38), SIMD2<Float>(0.64, 0.43), SIMD2<Float>(0.92, 0.58),
+            SIMD2<Float>(0.00, 0.00), SIMD2<Float>(0.40, 0.10), SIMD2<Float>(1.00, 0.00),
+            SIMD2<Float>(0.08, 0.38), SIMD2<Float>(0.63, 0.43), SIMD2<Float>(0.92, 0.58),
             SIMD2<Float>(0.00, 1.00), SIMD2<Float>(0.60, 0.90), SIMD2<Float>(1.00, 1.00)
         ]
     }

@@ -29,7 +29,7 @@ struct ProfileSettingsView: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 26, style: .continuous)
                         .fill(AppPalette.actionGradient)
-                        .shadow(color: AppPalette.acid.opacity(0.30), radius: 20, y: 12)
+                        .shadow(color: AppPalette.acid.opacity(0.34), radius: 22, y: 12)
                     Image(systemName: "person.crop.circle.badge.checkmark")
                         .font(.system(size: 34, weight: .black))
                         .foregroundStyle(AppPalette.ink)
@@ -39,10 +39,10 @@ struct ProfileSettingsView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Profile & Settings")
-                        .font(.system(.largeTitle, weight: .black).width(.compressed))
+                        .font(.system(size: 42, weight: .black, design: .rounded).width(.compressed))
                         .foregroundStyle(.white)
                         .lineLimit(2)
-                        .minimumScaleFactor(0.78)
+                        .minimumScaleFactor(0.74)
                     Text("No account required. Manage app info, privacy, terms, and photo access in one place.")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(AppPalette.mutedText)
@@ -59,7 +59,7 @@ struct ProfileSettingsView: View {
         .padding(20)
         .background(alignment: .topTrailing) {
             Circle()
-                .fill(AppPalette.cyan.opacity(0.22))
+                .fill(AppPalette.acid.opacity(0.24))
                 .frame(width: 190, height: 190)
                 .blur(radius: 42)
                 .offset(x: 74, y: -86)
@@ -141,10 +141,10 @@ struct ProfileSettingsView: View {
                     .font(.title2.weight(.black))
                     .foregroundStyle(viewModel.access.canRead ? AppPalette.acid : AppPalette.warning)
                     .frame(width: 46, height: 46)
-                    .background(.white.opacity(0.08), in: .rect(cornerRadius: 17, style: .continuous))
+                    .background(.white.opacity(0.065), in: .rect(cornerRadius: 17, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 17, style: .continuous)
-                            .stroke(.white.opacity(0.10), lineWidth: 1)
+                            .stroke(AppPalette.brightStroke.opacity(0.45), lineWidth: 1)
                     }
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -168,9 +168,16 @@ struct ProfileSettingsView: View {
                     .frame(height: 54)
                     .foregroundStyle(AppPalette.ink)
                     .background(AppPalette.actionGradient, in: .rect(cornerRadius: 27, style: .continuous))
+                    .overlay(alignment: .topLeading) {
+                        RoundedRectangle(cornerRadius: 27, style: .continuous)
+                            .fill(.white.opacity(0.24))
+                            .frame(height: 18)
+                            .blur(radius: 8)
+                            .padding(.horizontal, 14)
+                    }
                     .shadow(color: AppPalette.acid.opacity(0.28), radius: 18, y: 10)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PremiumPressButtonStyle())
             .disabled(viewModel.isScanning)
         }
         .padding(18)
@@ -224,6 +231,7 @@ struct ProfileSettingsView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
             .background(AppPalette.actionGradient, in: .capsule)
+            .overlay { Capsule().stroke(.white.opacity(0.34), lineWidth: 1) }
             .shadow(color: AppPalette.acid.opacity(0.18), radius: 10, y: 6)
     }
 
@@ -234,6 +242,7 @@ struct ProfileSettingsView: View {
                 .foregroundStyle(AppPalette.ink)
                 .frame(width: 40, height: 40)
                 .background(AppPalette.actionGradient, in: .rect(cornerRadius: 15, style: .continuous))
+                .shadow(color: AppPalette.acid.opacity(0.18), radius: 10, y: 5)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
@@ -266,6 +275,7 @@ struct ProfileSettingsView: View {
                         .foregroundStyle(AppPalette.ink)
                         .frame(width: 44, height: 44)
                         .background(AppPalette.actionGradient, in: .rect(cornerRadius: 16, style: .continuous))
+                        .shadow(color: AppPalette.acid.opacity(0.18), radius: 10, y: 5)
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(title)
@@ -280,13 +290,13 @@ struct ProfileSettingsView: View {
 
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.black))
-                        .foregroundStyle(.white.opacity(0.78))
+                        .foregroundStyle(AppPalette.acid.opacity(0.86))
                         .frame(width: 32, height: 32)
-                        .background(.white.opacity(0.08), in: .circle)
+                        .background(.white.opacity(0.055), in: .circle)
                         .rotationEffect(.degrees(isExpanded ? 180 : 0))
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PremiumPressButtonStyle())
 
             if isExpanded {
                 Text(bodyText)
@@ -295,10 +305,10 @@ struct ProfileSettingsView: View {
                     .foregroundStyle(.white.opacity(0.78))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(14)
-                    .background(.black.opacity(0.20), in: .rect(cornerRadius: 18, style: .continuous))
+                    .background(.black.opacity(0.24), in: .rect(cornerRadius: 18, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(.white.opacity(0.08), lineWidth: 1)
+                            .stroke(AppPalette.brightStroke.opacity(0.30), lineWidth: 1)
                     }
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }

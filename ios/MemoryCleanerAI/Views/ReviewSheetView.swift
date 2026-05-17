@@ -59,18 +59,18 @@ struct ReviewSheetView: View {
     private var sheetBackground: some View {
         ZStack {
             LinearGradient(
-                colors: [AppPalette.midnight, AppPalette.void, .black],
+                colors: [Color(red: 0.10, green: 0.085, blue: 0.030), AppPalette.carbon, AppPalette.void, .black],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
             RadialGradient(
-                colors: [AppPalette.electricBlue.opacity(0.32), .clear],
+                colors: [AppPalette.acid.opacity(0.28), .clear],
                 center: .topTrailing,
                 startRadius: 24,
                 endRadius: 330
             )
             RadialGradient(
-                colors: [AppPalette.acid.opacity(0.16), .clear],
+                colors: [AppPalette.cyan.opacity(0.16), .clear],
                 center: .bottomLeading,
                 startRadius: 18,
                 endRadius: 280
@@ -109,7 +109,7 @@ struct ReviewSheetView: View {
         .padding(18)
         .background(alignment: .topTrailing) {
             Circle()
-                .fill(AppPalette.acid.opacity(0.18))
+                .fill(AppPalette.acid.opacity(0.20))
                 .frame(width: 160, height: 160)
                 .blur(radius: 34)
                 .offset(x: 62, y: -70)
@@ -129,7 +129,7 @@ struct ReviewSheetView: View {
                 } label: {
                     PhotoReviewTileView(tile: tile, isSelected: selectedTileIDs.contains(tile.id))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PremiumPressButtonStyle())
                 .accessibilityLabel(tile.isKeeper ? "Best photo kept" : "Toggle photo for cleanup")
             }
         }
@@ -169,10 +169,18 @@ struct ReviewSheetView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 56)
                     .foregroundStyle(.white)
-                    .background(AppPalette.danger, in: .rect(cornerRadius: 28, style: .continuous))
+                    .background(
+                        LinearGradient(
+                            colors: [AppPalette.danger, Color(red: 0.72, green: 0.05, blue: 0.03)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        in: .rect(cornerRadius: 28, style: .continuous)
+                    )
+                    .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(.white.opacity(0.20), lineWidth: 1) }
                     .shadow(color: AppPalette.danger.opacity(0.28), radius: 18, y: 10)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PremiumPressButtonStyle())
             .disabled(selectedTileIDs.isEmpty)
             .opacity(selectedTileIDs.isEmpty ? 0.46 : 1)
 
@@ -188,10 +196,11 @@ struct ReviewSheetView: View {
         .padding(.horizontal, 20)
         .padding(.top, 12)
         .padding(.bottom, 8)
+        .background(.black.opacity(0.30))
         .background(.ultraThinMaterial)
         .overlay(alignment: .top) {
             Rectangle()
-                .fill(AppPalette.stroke)
+                .fill(AppPalette.brightStroke.opacity(0.32))
                 .frame(height: 1)
         }
     }
@@ -236,7 +245,7 @@ private struct PhotoReviewTileView: View {
     @State private var didFailThumbnail: Bool = false
 
     var body: some View {
-        Color(.secondarySystemBackground)
+        Color.black.opacity(0.72)
             .aspectRatio(0.78, contentMode: .fit)
             .overlay {
                 ZStack {
@@ -259,7 +268,8 @@ private struct PhotoReviewTileView: View {
                     .foregroundStyle(tile.isKeeper ? AppPalette.ink : .white)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
-                    .background(tile.isKeeper ? AppPalette.actionGradient : LinearGradient(colors: [.black.opacity(0.55), .black.opacity(0.28)], startPoint: .topLeading, endPoint: .bottomTrailing), in: .capsule)
+                    .background(tile.isKeeper ? AppPalette.actionGradient : LinearGradient(colors: [.black.opacity(0.66), .black.opacity(0.28)], startPoint: .topLeading, endPoint: .bottomTrailing), in: .capsule)
+                    .overlay { Capsule().stroke(.white.opacity(tile.isKeeper ? 0.35 : 0.12), lineWidth: 1) }
                     .padding(8)
             }
             .overlay(alignment: .topTrailing) {
@@ -268,14 +278,15 @@ private struct PhotoReviewTileView: View {
                         .font(.title3.weight(.black))
                         .foregroundStyle(isSelected ? AppPalette.acid : .white.opacity(0.82))
                         .symbolEffect(.bounce, value: isSelected)
+                        .shadow(color: isSelected ? AppPalette.acid.opacity(0.50) : .black.opacity(0.25), radius: 8)
                         .padding(8)
                 }
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .stroke(isSelected ? AppPalette.acid : .white.opacity(0.18), lineWidth: isSelected ? 2 : 1)
+                    .stroke(isSelected ? AppPalette.acid : .white.opacity(0.15), lineWidth: isSelected ? 2 : 1)
             }
-            .shadow(color: isSelected ? AppPalette.acid.opacity(0.22) : .black.opacity(0.20), radius: isSelected ? 16 : 8, y: 8)
+            .shadow(color: isSelected ? AppPalette.acid.opacity(0.24) : .black.opacity(0.26), radius: isSelected ? 17 : 9, y: 8)
             .scaleEffect(isSelected ? 1.015 : 1)
             .animation(.snappy(duration: 0.18), value: isSelected)
             .animation(.snappy(duration: 0.22), value: thumbnail)
@@ -291,14 +302,14 @@ private struct PhotoReviewTileView: View {
     private var placeholderArtwork: some View {
         ZStack {
             LinearGradient(
-                colors: [tile.isKeeper ? AppPalette.acid.opacity(0.72) : AppPalette.electricBlue.opacity(0.42), AppPalette.royalBlue.opacity(0.38), .black.opacity(0.34)],
+                colors: [tile.isKeeper ? AppPalette.acid.opacity(0.64) : AppPalette.acid.opacity(0.22), AppPalette.graphite.opacity(0.84), .black.opacity(0.58)],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
             Image(systemName: tile.symbolName)
                 .font(.system(size: 31, weight: .black))
-                .foregroundStyle(.white.opacity(0.94))
-                .shadow(color: .black.opacity(0.28), radius: 8, y: 4)
+                .foregroundStyle(tile.isKeeper ? AppPalette.ink : .white.opacity(0.92))
+                .shadow(color: AppPalette.acid.opacity(0.28), radius: 9, y: 4)
                 .allowsHitTesting(false)
         }
     }

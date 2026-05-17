@@ -30,10 +30,11 @@ struct DashboardView: View {
                         .foregroundStyle(AppPalette.acid)
 
                     Text(heroValue)
-                        .font(.system(.largeTitle, weight: .black).width(.compressed))
+                        .font(.system(size: 52, weight: .black, design: .rounded).width(.compressed))
                         .foregroundStyle(.white)
                         .contentTransition(.numericText())
-                        .minimumScaleFactor(0.78)
+                        .minimumScaleFactor(0.68)
+                        .shadow(color: .black.opacity(0.40), radius: 12, y: 6)
 
                     Text(viewModel.access.displayMessage)
                         .font(.footnote.weight(.medium))
@@ -48,14 +49,15 @@ struct DashboardView: View {
                     StorageRingView(
                         progress: viewModel.isScanning ? viewModel.scanProgress : viewModel.storageUsageProgress,
                         lineWidth: 12,
-                        size: 112,
-                        tint: viewModel.phase == .cleaned ? AppPalette.acid : AppPalette.electricBlue
+                        size: 114,
+                        tint: AppPalette.acid
                     )
 
                     Image(systemName: viewModel.phase == .cleaned ? "checkmark.seal.fill" : "wand.and.sparkles")
                         .font(.title2.weight(.black))
                         .foregroundStyle(AppPalette.acid)
                         .symbolEffect(.pulse, value: viewModel.pulseSeed)
+                        .shadow(color: AppPalette.acid.opacity(0.56), radius: 12)
                 }
             }
 
@@ -68,23 +70,36 @@ struct DashboardView: View {
                     .frame(height: 58)
                     .foregroundStyle(AppPalette.ink)
                     .background(AppPalette.actionGradient, in: .rect(cornerRadius: 29, style: .continuous))
+                    .overlay(alignment: .topLeading) {
+                        RoundedRectangle(cornerRadius: 29, style: .continuous)
+                            .fill(.white.opacity(0.26))
+                            .frame(height: 20)
+                            .blur(radius: 9)
+                            .padding(.horizontal, 14)
+                    }
                     .overlay {
                         RoundedRectangle(cornerRadius: 29, style: .continuous)
-                            .stroke(.white.opacity(0.45), lineWidth: 1)
+                            .stroke(.white.opacity(0.44), lineWidth: 1)
                     }
                     .shadow(color: AppPalette.acid.opacity(0.34), radius: 24, y: 14)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PremiumPressButtonStyle())
             .disabled(viewModel.isScanning)
             .scaleEffect(viewModel.isScanning ? 0.99 : 1)
         }
         .padding(22)
         .background(alignment: .topTrailing) {
             Circle()
-                .fill(AppPalette.acid.opacity(0.22))
-                .frame(width: 170, height: 170)
-                .blur(radius: 38)
-                .offset(x: 54, y: -62)
+                .fill(AppPalette.acid.opacity(0.24))
+                .frame(width: 180, height: 180)
+                .blur(radius: 42)
+                .offset(x: 58, y: -70)
+        }
+        .overlay(alignment: .topLeading) {
+            Image(systemName: "sparkles")
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.acid.opacity(0.70))
+                .padding(16)
         }
         .memoryCard(cornerRadius: 38)
     }
@@ -133,12 +148,12 @@ struct DashboardView: View {
                         .foregroundStyle(AppPalette.acid)
                         .frame(minHeight: 44)
                         .padding(.horizontal, 14)
-                        .background(.white.opacity(0.08), in: .capsule)
+                        .background(.white.opacity(0.06), in: .capsule)
                         .overlay {
-                            Capsule().stroke(AppPalette.stroke, lineWidth: 1)
+                            Capsule().stroke(AppPalette.brightStroke.opacity(0.75), lineWidth: 1)
                         }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PremiumPressButtonStyle())
             }
 
             if viewModel.isScanning {
@@ -161,7 +176,7 @@ struct DashboardView: View {
                 .foregroundStyle(AppPalette.ink)
                 .frame(width: 46, height: 46)
                 .background(AppPalette.actionGradient, in: .circle)
-                .shadow(color: AppPalette.acid.opacity(0.28), radius: 14, y: 8)
+                .shadow(color: AppPalette.acid.opacity(0.30), radius: 16, y: 8)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("On-device review")
@@ -208,8 +223,9 @@ struct DashboardView: View {
             Image(systemName: icon)
                 .font(.headline.weight(.black))
                 .foregroundStyle(AppPalette.acid)
-                .frame(width: 34, height: 34)
-                .background(.white.opacity(0.08), in: .circle)
+                .frame(width: 36, height: 36)
+                .background(.white.opacity(0.065), in: .circle)
+                .overlay { Circle().stroke(AppPalette.brightStroke.opacity(0.55), lineWidth: 1) }
             Text(value)
                 .font(.system(.headline, weight: .black).width(.condensed))
                 .foregroundStyle(.white)
