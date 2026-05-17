@@ -29,6 +29,12 @@ nonisolated enum PhotoLibraryService {
         )
     }
 
+    static func makeSnapshotAsync() async -> PhotoLibrarySnapshot {
+        await Task.detached(priority: .userInitiated) {
+            makeSnapshot()
+        }.value
+    }
+
     private static func map(_ status: PHAuthorizationStatus) -> PhotoLibraryAccess {
         switch status {
         case .notDetermined:

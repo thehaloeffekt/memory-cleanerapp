@@ -12,17 +12,18 @@ struct ProtectView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 18) {
+            LazyVStack(spacing: 18) {
                 header
                 accessCard
                 memoryRules
                 promiseCard
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, horizontalPadding)
             .padding(.top, 10)
             .padding(.bottom, 112)
         }
         .scrollIndicators(.hidden)
+        .animation(.snappy(duration: 0.24), value: viewModel.phase)
     }
 
     private var header: some View {
@@ -76,7 +77,7 @@ struct ProtectView: View {
             Button {
                 Task { await viewModel.startSmartScan() }
             } label: {
-                Label(viewModel.access.canRead ? "Run private scan" : "Allow photo access", systemImage: "sparkles")
+                Label(accessButtonTitle, systemImage: viewModel.isScanning ? "waveform.path.ecg" : "sparkles")
                     .font(.headline.weight(.black))
                     .frame(maxWidth: .infinity)
                     .frame(height: 52)
@@ -84,9 +85,52 @@ struct ProtectView: View {
             .buttonStyle(.borderedProminent)
             .tint(AppPalette.electricMint)
             .foregroundStyle(AppPalette.ink)
+            .disabled(viewModel.isScanning)
+
+            if viewModel.isScanning {
+                scanStatusStrip
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
         .padding(18)
         .memoryCard(cornerRadius: 28)
+    }
+
+    private var horizontalPadding: CGFloat {
+        UIDevice.current.userInterfaceIdiom == .pad ? 28 : 20
+    }
+
+    private var accessButtonTitle: String {
+        if viewModel.isScanning { return "Scanning privately..." }
+        return viewModel.access.canRead ? "Run private scan" : "Allow photo access"
+    }
+
+    private var scanStatusStrip: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Refreshing access and scan results")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.white.opacity(0.82))
+                Spacer()
+                Text(viewModel.scanProgress.formatted(.percent.precision(.fractionLength(0))))
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.electricMint)
+            }
+
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(.white.opacity(0.10))
+                    Capsule()
+                        .fill(AppPalette.electricMint)
+                        .frame(width: max(18, geometry.size.width * viewModel.scanProgress))
+                        .loadingShimmer()
+                }
+            }
+            .frame(height: 8)
+        }
+        .padding(12)
+        .background(.white.opacity(0.06), in: .rect(cornerRadius: 18, style: .continuous))
     }
 
     private var memoryRules: some View {

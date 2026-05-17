@@ -9,6 +9,8 @@ struct HeaderBarView: View {
                 Text("Memory Cleaner AI")
                     .font(.title2.weight(.black))
                     .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
 
                 Text(viewModel.access.displayTitle)
                     .font(.caption.weight(.semibold))
@@ -18,8 +20,8 @@ struct HeaderBarView: View {
             Spacer()
 
             Button {
-                withAnimation(.snappy) {
-                    viewModel.selectedTab = .protect
+                withAnimation(.snappy(duration: 0.18)) {
+                    viewModel.selectTab(.protect)
                 }
             } label: {
                 HStack(spacing: 7) {
@@ -37,7 +39,7 @@ struct HeaderBarView: View {
             }
             .accessibilityLabel("Open privacy controls")
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, UIDevice.current.userInterfaceIdiom == .pad ? 28 : 20)
         .padding(.top, 12)
         .padding(.bottom, 10)
     }

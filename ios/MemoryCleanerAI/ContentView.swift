@@ -15,11 +15,15 @@ struct ContentView: View {
                     HeaderBarView(viewModel: viewModel)
 
                     selectedScreen
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .id(viewModel.selectedTab)
+                        .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .center)))
 
                     BottomTabBarView(viewModel: viewModel)
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, tabBarHorizontalPadding)
                         .padding(.bottom, 10)
                 }
+                .animation(.snappy(duration: 0.22), value: viewModel.selectedTab)
             }
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -39,6 +43,10 @@ struct ContentView: View {
             }
         }
         .sensoryFeedback(.success, trigger: viewModel.pulseSeed)
+    }
+
+    private var tabBarHorizontalPadding: CGFloat {
+        UIDevice.current.userInterfaceIdiom == .pad ? 28 : 16
     }
 
     @ViewBuilder

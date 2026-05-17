@@ -47,22 +47,25 @@ final class CleanerViewModel {
         min(0.94, Double(snapshot.estimatedStorageInMB) / 90000)
     }
 
+    func selectTab(_ tab: CleanerTab) {
+        guard selectedTab != tab else { return }
+        selectedTab = tab
+    }
+
     func refreshAccess() {
         access = PhotoLibraryService.currentAccess()
-        if access.canRead {
-            snapshot = PhotoLibraryService.makeSnapshot()
-        }
     }
 
     func startSmartScan() async {
         guard !isScanning else { return }
         phase = .requestingAccess
+        scanProgress = 0
         pulseSeed += 1
 
         if access == .notDetermined {
             access = await PhotoLibraryService.requestAccess()
         } else {
-            refreshAccess()
+            access = PhotoLibraryService.currentAccess()
         }
 
         guard access.canRead else {
@@ -71,15 +74,17 @@ final class CleanerViewModel {
             return
         }
 
-        snapshot = PhotoLibraryService.makeSnapshot()
         phase = .scanning
         scanProgress = 0.08
+        async let refreshedSnapshot = PhotoLibraryService.makeSnapshotAsync()
 
         for step in 1...12 {
             try? await Task.sleep(for: .milliseconds(95))
             scanProgress = Double(step) / 12
         }
 
+        snapshot = await refreshedSnapshot
+        scanProgress = 1
         phase = .ready
         pulseSeed += 1
     }

@@ -5,35 +5,46 @@ struct ReviewQueueView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            LazyVStack(alignment: .leading, spacing: 18) {
                 header
 
-                ForEach(viewModel.clusters) { cluster in
-                    CleanerClusterCardView(cluster: cluster, isReviewed: viewModel.reviewedClusterIDs.contains(cluster.id)) {
-                        viewModel.openReview(cluster)
-                    }
-                }
-
-                if viewModel.reviewedCount > 0 {
-                    Button {
-                        withAnimation(.snappy) {
-                            viewModel.restoreDemo()
+                if viewModel.isScanning {
+                    SectionLoadingCardView(title: "Preparing review queue", rowCount: 5, showsHeader: true, showsMetricPills: false)
+                } else {
+                    ForEach(viewModel.clusters) { cluster in
+                        CleanerClusterCardView(cluster: cluster, isReviewed: viewModel.reviewedClusterIDs.contains(cluster.id)) {
+                            viewModel.openReview(cluster)
                         }
-                    } label: {
-                        Label("Restore demo queue", systemImage: "arrow.counterclockwise")
-                            .font(.headline.weight(.bold))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 52)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
-                    .buttonStyle(.bordered)
-                    .tint(AppPalette.electricMint)
+
+                    if viewModel.reviewedCount > 0 {
+                        Button {
+                            withAnimation(.snappy) {
+                                viewModel.restoreDemo()
+                            }
+                        } label: {
+                            Label("Restore demo queue", systemImage: "arrow.counterclockwise")
+                                .font(.headline.weight(.bold))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 52)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(AppPalette.electricMint)
+                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    }
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, horizontalPadding)
             .padding(.top, 10)
             .padding(.bottom, 112)
         }
         .scrollIndicators(.hidden)
+        .animation(.snappy(duration: 0.28), value: viewModel.phase)
+    }
+
+    private var horizontalPadding: CGFloat {
+        UIDevice.current.userInterfaceIdiom == .pad ? 28 : 20
     }
 
     private var header: some View {

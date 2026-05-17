@@ -7,18 +7,26 @@ struct BottomTabBarView: View {
         HStack(spacing: 8) {
             ForEach(CleanerTab.allCases, id: \.self) { tab in
                 Button {
-                    withAnimation(.snappy) {
-                        viewModel.selectedTab = tab
+                    withAnimation(.snappy(duration: 0.18)) {
+                        viewModel.selectTab(tab)
                     }
                 } label: {
-                    VStack(spacing: 5) {
+                    ViewThatFits(in: .horizontal) {
+                        VStack(spacing: 5) {
+                            Image(systemName: iconName(for: tab))
+                                .font(.headline)
+                            Text(title(for: tab))
+                                .font(.caption2.weight(.bold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.78)
+                        }
+
                         Image(systemName: iconName(for: tab))
                             .font(.headline)
-                        Text(title(for: tab))
-                            .font(.caption2.weight(.bold))
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
+                    .frame(minHeight: 44)
+                    .padding(.vertical, 8)
                     .foregroundStyle(viewModel.selectedTab == tab ? AppPalette.ink : .white.opacity(0.70))
                     .background(
                         viewModel.selectedTab == tab ? AppPalette.electricMint : .white.opacity(0.06),
@@ -26,7 +34,9 @@ struct BottomTabBarView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .disabled(viewModel.selectedTab == tab)
                 .accessibilityLabel(title(for: tab))
+                .accessibilityAddTraits(viewModel.selectedTab == tab ? .isSelected : [])
             }
         }
         .padding(7)

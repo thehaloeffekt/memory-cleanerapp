@@ -5,17 +5,18 @@ struct DashboardView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 18) {
+            LazyVStack(spacing: 18) {
                 heroCard
                 quickStats
                 prioritySection
                 privacyNote
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, horizontalPadding)
             .padding(.top, 8)
             .padding(.bottom, 112)
         }
         .scrollIndicators(.hidden)
+        .animation(.snappy(duration: 0.28), value: viewModel.phase)
     }
 
     private var heroCard: some View {
@@ -72,11 +73,25 @@ struct DashboardView: View {
         .memoryCard(cornerRadius: 36)
     }
 
+    @ViewBuilder
     private var quickStats: some View {
-        HStack(spacing: 12) {
-            statPill("Detected", value: viewModel.totalIssueCount.compactCountFormatted, icon: "scope")
-            statPill("Can free", value: viewModel.totalReclaimableMB.storageFormatted, icon: "externaldrive.fill.badge.minus")
-            statPill("Reviewed", value: "\(viewModel.reviewedCount)/\(viewModel.clusters.count)", icon: "checkmark.circle.fill")
+        if viewModel.isScanning {
+            SectionLoadingCardView(title: "Refreshing scan totals", rowCount: 0, showsHeader: false, showsMetricPills: true)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    statPill("Detected", value: viewModel.totalIssueCount.compactCountFormatted, icon: "scope")
+                    statPill("Can free", value: viewModel.totalReclaimableMB.storageFormatted, icon: "externaldrive.fill.badge.minus")
+                    statPill("Reviewed", value: "\(viewModel.reviewedCount)/\(viewModel.clusters.count)", icon: "checkmark.circle.fill")
+                }
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 12)], spacing: 12) {
+                    statPill("Detected", value: viewModel.totalIssueCount.compactCountFormatted, icon: "scope")
+                    statPill("Can free", value: viewModel.totalReclaimableMB.storageFormatted, icon: "externaldrive.fill.badge.minus")
+                    statPill("Reviewed", value: "\(viewModel.reviewedCount)/\(viewModel.clusters.count)", icon: "checkmark.circle.fill")
+                }
+            }
+            .transition(.opacity.combined(with: .scale(scale: 0.98)))
         }
     }
 
@@ -94,7 +109,7 @@ struct DashboardView: View {
                 Spacer()
                 Button {
                     withAnimation(.snappy) {
-                        viewModel.selectedTab = .review
+                        viewModel.selectTab(.review)
                     }
                 } label: {
                     Text("See all")
@@ -106,9 +121,14 @@ struct DashboardView: View {
                 }
             }
 
-            ForEach(viewModel.clusters.prefix(3)) { cluster in
-                CleanerClusterCardView(cluster: cluster, isReviewed: viewModel.reviewedClusterIDs.contains(cluster.id)) {
-                    viewModel.openReview(cluster)
+            if viewModel.isScanning {
+                SectionLoadingCardView(title: "Building AI cleanup plan", rowCount: 3, showsHeader: false, showsMetricPills: false)
+            } else {
+                ForEach(viewModel.clusters.prefix(3)) { cluster in
+                    CleanerClusterCardView(cluster: cluster, isReviewed: viewModel.reviewedClusterIDs.contains(cluster.id)) {
+                        viewModel.openReview(cluster)
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
         }
@@ -149,6 +169,10 @@ struct DashboardView: View {
         if viewModel.isScanning { return "Scanning your memories" }
         if viewModel.phase == .cleaned { return "Cleaned safely" }
         return "Potential space to reclaim"
+    }
+
+    private var horizontalPadding: CGFloat {
+        UIDevice.current.userInterfaceIdiom == .pad ? 28 : 20
     }
 
     private var buttonTitle: String {
