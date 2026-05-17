@@ -17,7 +17,7 @@ struct BottomTabBarView: View {
                         Image(systemName: iconName(for: tab))
                             .font(.system(.headline, weight: .bold))
                             .symbolVariant(isSelected ? .fill : .none)
-                            .symbolEffect(.bounce, value: isSelected)
+                            .symbolEffect(.pulse, value: isSelected)
                         Text(title(for: tab))
                             .font(.system(.caption2, weight: .bold).width(.condensed))
                             .lineLimit(1)
@@ -48,7 +48,9 @@ struct BottomTabBarView: View {
                         RoundedRectangle(cornerRadius: 22, style: .continuous)
                             .stroke(isSelected ? .white.opacity(0.36) : .white.opacity(0.07), lineWidth: 1)
                     }
-                    .scaleEffect(isSelected ? 1.02 : 1.0)
+                    .scaleEffect(isSelected ? 1.025 : 1.0)
+                    .offset(y: isSelected ? -2 : 0)
+                    .animation(.smooth(duration: 0.18), value: isSelected)
                 }
                 .buttonStyle(PremiumPressButtonStyle())
                 .disabled(isSelected)

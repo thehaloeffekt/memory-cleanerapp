@@ -61,6 +61,11 @@ struct DashboardView: View {
                 }
             }
 
+            if viewModel.isScanning {
+                scanProgressCard
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
             Button {
                 Task { await viewModel.startSmartScan() }
             } label: {
@@ -159,14 +164,33 @@ struct DashboardView: View {
             if viewModel.isScanning {
                 SectionLoadingCardView(title: "Building AI cleanup plan", rowCount: 3, showsHeader: false, showsMetricPills: false)
             } else {
-                ForEach(viewModel.clusters.prefix(3)) { cluster in
+                ForEach(Array(viewModel.clusters.prefix(3).enumerated()), id: \.element.id) { index, cluster in
                     CleanerClusterCardView(cluster: cluster, isReviewed: viewModel.reviewedClusterIDs.contains(cluster.id)) {
                         viewModel.openReview(cluster)
                     }
+                    .equatable()
+                    .contentReveal(delay: min(0.08, Double(index) * 0.025))
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
         }
+    }
+
+    private var scanProgressCard: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Text("AI scan running")
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(.white.opacity(0.86))
+                Spacer()
+                Text(viewModel.scanProgress.formatted(.percent.precision(.fractionLength(0))))
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+            }
+            AnimatedScanLineView(height: 8)
+        }
+        .padding(13)
+        .premiumGlassControl(cornerRadius: 20)
     }
 
     private var privacyNote: some View {

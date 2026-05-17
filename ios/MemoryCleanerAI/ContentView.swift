@@ -43,6 +43,7 @@ struct ContentView: View {
             }
         }
         .sensoryFeedback(.success, trigger: viewModel.pulseSeed)
+        .sensoryFeedback(.selection, trigger: viewModel.selectedTab)
     }
 
     private var tabBarHorizontalPadding: CGFloat {

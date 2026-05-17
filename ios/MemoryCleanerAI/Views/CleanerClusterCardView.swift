@@ -1,9 +1,13 @@
 import SwiftUI
 
-struct CleanerClusterCardView: View {
+struct CleanerClusterCardView: View, Equatable {
     let cluster: CleanerCluster
     let isReviewed: Bool
     let action: () -> Void
+
+    static func == (lhs: CleanerClusterCardView, rhs: CleanerClusterCardView) -> Bool {
+        lhs.cluster == rhs.cluster && lhs.isReviewed == rhs.isReviewed
+    }
 
     var body: some View {
         Button(action: action) {

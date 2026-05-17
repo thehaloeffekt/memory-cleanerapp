@@ -1,7 +1,10 @@
 import Foundation
 import Photos
+import UIKit
 
 nonisolated enum PhotoLibraryService {
+    @MainActor static let thumbnailCachingManager = PHCachingImageManager()
+
     static func currentAccess() -> PhotoLibraryAccess {
         map(PHPhotoLibrary.authorizationStatus(for: .readWrite))
     }
@@ -67,6 +70,38 @@ nonisolated enum PhotoLibraryService {
         await Task.detached(priority: .userInitiated) {
             makeLiveClusters(from: clusters)
         }.value
+    }
+
+    @MainActor
+    static func preheatThumbnails(for clusters: [CleanerCluster]) {
+        let identifiers = clusters.flatMap { cluster in
+            cluster.tiles.compactMap(\.assetIdentifier)
+        }
+        guard !identifiers.isEmpty else { return }
+
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil)
+        var preheatedAssets: [PHAsset] = []
+        preheatedAssets.reserveCapacity(identifiers.count)
+        assets.enumerateObjects { asset, _, _ in
+            preheatedAssets.append(asset)
+        }
+
+        guard !preheatedAssets.isEmpty else { return }
+
+        let scale = UIScreen.main.scale
+        let targetSize = CGSize(width: 122 * scale, height: 158 * scale)
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .opportunistic
+        options.resizeMode = .fast
+        options.isNetworkAccessAllowed = true
+        options.isSynchronous = false
+
+        thumbnailCachingManager.startCachingImages(
+            for: preheatedAssets,
+            targetSize: targetSize,
+            contentMode: .aspectFill,
+            options: options
+        )
     }
 
     private static func previewAssetIdentifiers(for kind: ClusterKind, limit: Int) -> [String] {

@@ -15,6 +15,10 @@ struct ProtectView: View {
             LazyVStack(spacing: 18) {
                 header
                 accessCard
+                if viewModel.isScanning {
+                    SecureLoadingCardView(title: "Securing private scan", subtitle: "Checking protected categories without leaving your device")
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
                 memoryRules
                 promiseCard
             }
@@ -200,7 +204,7 @@ struct ProtectView: View {
                         Image(systemName: viewModel.protectedMemoryIDs.contains(memory.id) ? "checkmark.circle.fill" : "circle")
                             .font(.title3.weight(.black))
                             .foregroundStyle(viewModel.protectedMemoryIDs.contains(memory.id) ? AppPalette.acid : .white.opacity(0.42))
-                            .symbolEffect(.bounce, value: viewModel.protectedMemoryIDs.contains(memory.id))
+                            .symbolEffect(.pulse, value: viewModel.protectedMemoryIDs.contains(memory.id))
                     }
                     .padding(14)
                     .premiumGlassControl(cornerRadius: 24)

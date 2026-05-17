@@ -37,6 +37,8 @@ struct SectionLoadingCardView: View {
                 }
             }
 
+            AnimatedScanLineView(height: 7)
+
             ForEach(0..<rowCount, id: \.self) { index in
                 HStack(spacing: 14) {
                     RoundedRectangle(cornerRadius: 20, style: .continuous)

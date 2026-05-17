@@ -11,10 +11,12 @@ struct ReviewQueueView: View {
                 if viewModel.isScanning {
                     SectionLoadingCardView(title: "Preparing review queue", rowCount: 5, showsHeader: true, showsMetricPills: false)
                 } else {
-                    ForEach(viewModel.clusters) { cluster in
+                    ForEach(Array(viewModel.clusters.enumerated()), id: \.element.id) { index, cluster in
                         CleanerClusterCardView(cluster: cluster, isReviewed: viewModel.reviewedClusterIDs.contains(cluster.id)) {
                             viewModel.openReview(cluster)
                         }
+                        .equatable()
+                        .contentReveal(delay: min(0.12, Double(index) * 0.025))
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
 
@@ -74,6 +76,7 @@ struct ReviewQueueView: View {
                 .tint(AppPalette.acid)
                 .scaleEffect(x: 1, y: 1.18, anchor: .center)
                 .shadow(color: AppPalette.acid.opacity(0.25), radius: 8)
+                .animation(.smooth(duration: 0.28), value: viewModel.reviewedCount)
         }
         .padding(20)
         .background(alignment: .topTrailing) {

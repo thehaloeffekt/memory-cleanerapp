@@ -38,7 +38,7 @@ struct StorageRingView: View {
                 .rotationEffect(.degrees(-90))
                 .shadow(color: AppPalette.acid.opacity(0.58), radius: 20)
                 .shadow(color: .white.opacity(0.16), radius: 8)
-                .animation(.spring(response: 0.7, dampingFraction: 0.82), value: progress)
+                .animation(.spring(response: 0.56, dampingFraction: 0.86), value: progress)
         }
         .frame(width: size, height: size)
         .accessibilityLabel("Storage progress")

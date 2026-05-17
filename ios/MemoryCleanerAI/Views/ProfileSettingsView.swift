@@ -21,6 +21,7 @@ struct ProfileSettingsView: View {
         .scrollIndicators(.hidden)
         .animation(.snappy(duration: 0.24), value: expandedSectionID)
         .animation(.snappy(duration: 0.24), value: viewModel.access)
+        .animation(.snappy(duration: 0.24), value: viewModel.phase)
     }
 
     private var profileHero: some View {
@@ -157,6 +158,11 @@ struct ProfileSettingsView: View {
                 }
 
                 Spacer()
+            }
+
+            if viewModel.isScanning {
+                SecureLoadingCardView(title: "Refreshing private scan", subtitle: "Updating photo access and storage signals")
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
             Button {

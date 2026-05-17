@@ -1,13 +1,14 @@
 import SwiftUI
 
 struct LoadingShimmerModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var phase: CGFloat = -0.8
     let isActive: Bool
 
     func body(content: Content) -> some View {
         content
             .overlay {
-                if isActive {
+                if isActive && !reduceMotion {
                     GeometryReader { geometry in
                         LinearGradient(
                             colors: [
@@ -41,7 +42,7 @@ struct LoadingShimmerModifier: ViewModifier {
     }
 
     private func startIfNeeded() {
-        guard isActive else { return }
+        guard isActive && !reduceMotion else { return }
         phase = -0.8
         withAnimation(.linear(duration: 1.05).repeatForever(autoreverses: false)) {
             phase = 1.35

@@ -86,6 +86,7 @@ final class CleanerViewModel {
 
         snapshot = await refreshedSnapshot
         clusters = await refreshedClusters
+        PhotoLibraryService.preheatThumbnails(for: clusters)
         scanProgress = 1
         phase = .ready
         pulseSeed += 1

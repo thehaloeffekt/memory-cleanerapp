@@ -10,8 +10,9 @@ struct InsightsView: View {
                 if viewModel.isScanning {
                     SectionLoadingCardView(title: "Analyzing storage map", rowCount: 4, showsHeader: true, showsMetricPills: false)
                 } else {
-                    ForEach(viewModel.insights) { insight in
+                    ForEach(Array(viewModel.insights.enumerated()), id: \.element.id) { index, insight in
                         insightRow(insight)
+                            .contentReveal(delay: min(0.10, Double(index) * 0.025))
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                 }
@@ -119,6 +120,7 @@ struct InsightsView: View {
                     .tint(AppPalette.acid)
                     .scaleEffect(x: 1, y: 1.15, anchor: .center)
                     .shadow(color: AppPalette.acid.opacity(0.22), radius: 8)
+                    .animation(.smooth(duration: 0.32), value: insight.progress)
                 Text(insight.caption)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(AppPalette.mutedText)

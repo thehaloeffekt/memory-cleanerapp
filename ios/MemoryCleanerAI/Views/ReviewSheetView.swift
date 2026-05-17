@@ -6,11 +6,13 @@ struct ReviewSheetView: View {
     let viewModel: CleanerViewModel
     @State private var selectedTileIDs: Set<String>
     @State private var previewTile: PhotoTile?
+    @State private var isPhotoGridPreparing: Bool = true
 
     init(cluster: CleanerCluster, viewModel: CleanerViewModel) {
         self.cluster = cluster
         self.viewModel = viewModel
         _selectedTileIDs = State(initialValue: Set(cluster.tiles.filter { !$0.isKeeper }.map(\.id)))
+        _isPhotoGridPreparing = State(initialValue: cluster.tiles.contains { $0.assetIdentifier != nil })
     }
 
     var body: some View {
@@ -54,6 +56,18 @@ struct ReviewSheetView: View {
             }
         }
         .tint(AppPalette.acid)
+        .sensoryFeedback(.selection, trigger: selectedTileIDs.count)
+        .task(id: cluster.id) {
+            guard cluster.tiles.contains(where: { $0.assetIdentifier != nil }) else {
+                isPhotoGridPreparing = false
+                return
+            }
+            isPhotoGridPreparing = true
+            try? await Task.sleep(for: .milliseconds(180))
+            withAnimation(.smooth(duration: 0.22)) {
+                isPhotoGridPreparing = false
+            }
+        }
     }
 
     private var sheetBackground: some View {
@@ -117,21 +131,28 @@ struct ReviewSheetView: View {
         .memoryCard(cornerRadius: 30)
     }
 
+    @ViewBuilder
     private var photoGrid: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 102), spacing: 12)], spacing: 12) {
-            ForEach(cluster.tiles) { tile in
-                Button {
-                    if tile.isKeeper {
-                        previewTile = tile
-                    } else {
-                        toggle(tile)
+        if isPhotoGridPreparing {
+            PhotoGridLoadingView(tileCount: max(6, cluster.tiles.count))
+                .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+        } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 102), spacing: 12)], spacing: 12) {
+                ForEach(cluster.tiles) { tile in
+                    Button {
+                        if tile.isKeeper {
+                            previewTile = tile
+                        } else {
+                            toggle(tile)
+                        }
+                    } label: {
+                        PhotoReviewTileView(tile: tile, isSelected: selectedTileIDs.contains(tile.id))
                     }
-                } label: {
-                    PhotoReviewTileView(tile: tile, isSelected: selectedTileIDs.contains(tile.id))
+                    .buttonStyle(PremiumPressButtonStyle())
+                    .accessibilityLabel(tile.isKeeper ? "Best photo kept" : "Toggle photo for cleanup")
                 }
-                .buttonStyle(PremiumPressButtonStyle())
-                .accessibilityLabel(tile.isKeeper ? "Best photo kept" : "Toggle photo for cleanup")
             }
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
     }
 
@@ -229,10 +250,12 @@ struct ReviewSheetView: View {
     }
 
     private func toggle(_ tile: PhotoTile) {
-        if selectedTileIDs.contains(tile.id) {
-            selectedTileIDs.remove(tile.id)
-        } else {
-            selectedTileIDs.insert(tile.id)
+        withAnimation(.snappy(duration: 0.18)) {
+            if selectedTileIDs.contains(tile.id) {
+                selectedTileIDs.remove(tile.id)
+            } else {
+                selectedTileIDs.insert(tile.id)
+            }
         }
     }
 }
@@ -277,7 +300,7 @@ private struct PhotoReviewTileView: View {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.title3.weight(.black))
                         .foregroundStyle(isSelected ? AppPalette.acid : .white.opacity(0.82))
-                        .symbolEffect(.bounce, value: isSelected)
+                        .symbolEffect(.pulse, value: isSelected)
                         .shadow(color: isSelected ? AppPalette.acid.opacity(0.50) : .black.opacity(0.25), radius: 8)
                         .padding(8)
                 }
@@ -288,11 +311,13 @@ private struct PhotoReviewTileView: View {
             }
             .shadow(color: isSelected ? AppPalette.acid.opacity(0.24) : .black.opacity(0.26), radius: isSelected ? 17 : 9, y: 8)
             .scaleEffect(isSelected ? 1.015 : 1)
+            .contentShape(.rect(cornerRadius: 24, style: .continuous))
             .animation(.snappy(duration: 0.18), value: isSelected)
             .animation(.snappy(duration: 0.22), value: thumbnail)
             .onAppear(perform: loadThumbnail)
             .onDisappear(perform: cancelThumbnailRequest)
             .onChange(of: tile.assetIdentifier) { _, _ in
+                cancelThumbnailRequest()
                 thumbnail = nil
                 didFailThumbnail = false
                 loadThumbnail()
@@ -315,7 +340,7 @@ private struct PhotoReviewTileView: View {
     }
 
     private func loadThumbnail() {
-        cancelThumbnailRequest()
+        guard thumbnail == nil, requestID == nil else { return }
 
         guard let assetIdentifier = tile.assetIdentifier else {
             didFailThumbnail = true
@@ -332,10 +357,14 @@ private struct PhotoReviewTileView: View {
         options.deliveryMode = .opportunistic
         options.resizeMode = .fast
         options.isNetworkAccessAllowed = true
+        options.isSynchronous = false
 
-        requestID = PHImageManager.default().requestImage(
+        let scale = UIScreen.main.scale
+        let targetSize = CGSize(width: 122 * scale, height: 158 * scale)
+
+        requestID = PhotoLibraryService.thumbnailCachingManager.requestImage(
             for: asset,
-            targetSize: CGSize(width: 340, height: 440),
+            targetSize: targetSize,
             contentMode: .aspectFill,
             options: options
         ) { image, _ in
@@ -352,7 +381,7 @@ private struct PhotoReviewTileView: View {
 
     private func cancelThumbnailRequest() {
         if let requestID {
-            PHImageManager.default().cancelImageRequest(requestID)
+            PhotoLibraryService.thumbnailCachingManager.cancelImageRequest(requestID)
             self.requestID = nil
         }
     }
