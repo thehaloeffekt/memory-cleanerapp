@@ -17,6 +17,7 @@ struct ReviewSheetView: View {
     @State private var isShowingSortSheet: Bool = false
     @State private var compressionLevel: VideoCompressionLevel = .balanced
     @State private var activeSortOption: ReviewSortOption
+    @Environment(\.dismiss) private var dismiss
 
     init(cluster: CleanerCluster, viewModel: CleanerViewModel) {
         self.cluster = cluster
@@ -24,102 +25,92 @@ struct ReviewSheetView: View {
         let tiles = cluster.photoGroups.isEmpty ? cluster.tiles : cluster.photoGroups.flatMap(\.tiles)
         let contacts = cluster.contactGroups.flatMap(\.contacts)
         let videos = cluster.videoGroups.flatMap(\.videos)
-        _selectedTileIDs = State(initialValue: Set(tiles.filter { !$0.isKeeper && !$0.isFavorite }.map(\.id)))
-        _selectedContactIDs = State(initialValue: Set(contacts.filter { !$0.isKeeper && !$0.isProtected }.map(\.id)))
-        _selectedVideoIDs = State(initialValue: Set(videos.filter { $0.isSelectedByDefault && !$0.isProtected }.map(\.id)))
+        let defaultTileIDs = Set(tiles.filter { !$0.isKeeper && !$0.isFavorite }.map(\.id))
+        let defaultContactIDs = Set(contacts.filter { !$0.isKeeper && !$0.isProtected }.map(\.id))
+        let defaultVideoIDs = Set(videos.filter { $0.isSelectedByDefault && !$0.isProtected }.map(\.id))
+        _selectedTileIDs = State(initialValue: viewModel.photoSelection(for: cluster.id, defaultIDs: defaultTileIDs))
+        _selectedContactIDs = State(initialValue: viewModel.contactSelection(for: cluster.id, defaultIDs: defaultContactIDs))
+        _selectedVideoIDs = State(initialValue: viewModel.videoSelection(for: cluster.id, defaultIDs: defaultVideoIDs))
         _isPhotoGridPreparing = State(initialValue: cluster.kind != .contacts && cluster.kind != .videos && tiles.contains { $0.assetIdentifier != nil })
         _activeSortOption = State(initialValue: Self.persistedSortOption(for: cluster.kind))
     }
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                sheetBackground
+        ZStack {
+            sheetBackground
 
-                ScrollView {
-                    VStack(spacing: 22) {
-                        if isContactsCluster {
-                            if !viewModel.contactAccess.canRead {
-                                contactsPermissionCard
-                                    .contentReveal(delay: 0.02)
-                            }
+            ScrollView {
+                VStack(spacing: 22) {
+                    fullScreenHeader
 
-                            contactsSummaryCard
-                            sortControl
-
-                            if !viewModel.contactAccess.canRead {
-                                EmptyView()
-                            } else if cluster.contactGroups.isEmpty {
-                                contactsEmptyState
-                                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                            } else {
-                                contactGroupedResults
-                            }
-
-                            contactsSafetyCard
-                        } else if isVideoCluster {
-                            if viewModel.access == .limited {
-                                videoLimitedPermissionCard
-                                    .contentReveal(delay: 0.02)
-                            }
-
-                            videoSummaryCard
-                            sortControl
-                            compressionLevelSelector
-
-                            if !viewModel.access.canRead {
-                                EmptyView()
-                            } else if cluster.videoGroups.isEmpty {
-                                videoEmptyState
-                                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                            } else {
-                                videoGroupedResults
-                            }
-
-                            videoSafetyCard
-                        } else {
-                            if viewModel.access == .limited {
-                                limitedPermissionCard
-                                    .contentReveal(delay: 0.02)
-                            }
-
-                            summaryCard
-                            sortControl
-
-                            if isPhotoGridPreparing {
-                                PhotoGridLoadingView(tileCount: max(6, displayTileCount))
-                                    .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
-                            } else if hasNoRealResults {
-                                emptyState
-                                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                            } else if cluster.photoGroups.isEmpty {
-                                photoGrid
-                            } else {
-                                groupedResults
-                            }
-
-                            safetyCard
+                    if isContactsCluster {
+                        if !viewModel.contactAccess.canRead {
+                            contactsPermissionCard
+                                .contentReveal(delay: 0.02)
                         }
+
+                        contactsSummaryCard
+
+                        if !viewModel.contactAccess.canRead {
+                            EmptyView()
+                        } else if cluster.contactGroups.isEmpty {
+                            contactsEmptyState
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        } else {
+                            contactGroupedResults
+                        }
+
+                        contactsSafetyCard
+                    } else if isVideoCluster {
+                        if viewModel.access == .limited {
+                            videoLimitedPermissionCard
+                                .contentReveal(delay: 0.02)
+                        }
+
+                        videoSummaryCard
+                        compressionLevelSelector
+
+                        if !viewModel.access.canRead {
+                            EmptyView()
+                        } else if cluster.videoGroups.isEmpty {
+                            videoEmptyState
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        } else {
+                            videoGroupedResults
+                        }
+
+                        videoSafetyCard
+                    } else {
+                        if viewModel.access == .limited {
+                            limitedPermissionCard
+                                .contentReveal(delay: 0.02)
+                        }
+
+                        summaryCard
+
+                        if isPhotoGridPreparing {
+                            PhotoGridLoadingView(tileCount: max(6, displayTileCount))
+                                .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                        } else if hasNoRealResults {
+                            emptyState
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        } else if cluster.photoGroups.isEmpty {
+                            photoGrid
+                        } else {
+                            groupedResults
+                        }
+
+                        safetyCard
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 18)
-                    .padding(.bottom, 28)
                 }
-                .scrollIndicators(.hidden)
+                .padding(.horizontal, 20)
+                .padding(.top, 14)
+                .padding(.bottom, 28)
             }
-            .navigationTitle(navigationTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarColorScheme(.dark, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") {
-                        viewModel.selectedCluster = nil
-                    }
-                    .font(.headline.weight(.black))
-                    .foregroundStyle(AppPalette.acid)
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
+            .scrollIndicators(.hidden)
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .safeAreaInset(edge: .bottom) {
                 if isContactsCluster {
                     contactsActionBar
                 } else if isVideoCluster {
@@ -169,21 +160,29 @@ struct ReviewSheetView: View {
             } message: {
                 Text("Memory Cleaner AI will preserve the recommended main contact in each duplicate group and merge \(selectedContactIDs.count) selected duplicate contacts. Unique phone numbers, emails, addresses, notes, websites, and profile details are preserved in the merge preview before changes are confirmed.")
             }
-            .alert("Review & Compress", isPresented: $isShowingVideoConfirmation) {
-                Button("Cancel", role: .cancel) { }
-                Button("Confirm Compression") {
-                    withAnimation(.snappy) {
-                        viewModel.completeReview(for: cluster)
-                    }
+        .alert("Review & Compress", isPresented: $isShowingVideoConfirmation) {
+            Button("Cancel", role: .cancel) { }
+            Button("Confirm Compression") {
+                withAnimation(.snappy) {
+                    viewModel.completeReview(for: cluster)
                 }
-            } message: {
-                Text("Memory Cleaner AI will review \(selectedVideoIDs.count) selected videos using \(compressionLevel.rawValue). Originals are never deleted automatically, and favorites remain protected.")
             }
+        } message: {
+            Text("Memory Cleaner AI will review \(selectedVideoIDs.count) selected videos using \(compressionLevel.rawValue). Originals are never deleted automatically, and favorites remain protected.")
         }
         .tint(AppPalette.acid)
         .sensoryFeedback(.selection, trigger: selectedTileIDs.count)
         .sensoryFeedback(.selection, trigger: selectedContactIDs.count)
         .sensoryFeedback(.selection, trigger: selectedVideoIDs.count)
+        .onChange(of: selectedTileIDs) { _, newValue in
+            viewModel.savePhotoSelection(newValue, for: cluster.id)
+        }
+        .onChange(of: selectedContactIDs) { _, newValue in
+            viewModel.saveContactSelection(newValue, for: cluster.id)
+        }
+        .onChange(of: selectedVideoIDs) { _, newValue in
+            viewModel.saveVideoSelection(newValue, for: cluster.id)
+        }
         .task(id: cluster.id) {
             guard !isContactsCluster, !isVideoCluster, rawDisplayTiles.contains(where: { $0.assetIdentifier != nil }) else {
                 isPhotoGridPreparing = false
@@ -218,6 +217,62 @@ struct ReviewSheetView: View {
             )
         }
         .ignoresSafeArea()
+    }
+
+    private var fullScreenHeader: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Button {
+                viewModel.selectedCluster = nil
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                    .frame(width: 46, height: 46)
+                    .premiumGlassControl(cornerRadius: 23)
+            }
+            .buttonStyle(PremiumPressButtonStyle())
+            .accessibilityLabel("Back to Review Queue")
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(navigationTitle)
+                    .font(.system(.title2, weight: .black).width(.compressed))
+                    .foregroundStyle(AppPalette.primaryText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+                Text("Sort: \(activeSort.shortTitle(for: cluster.kind))")
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+                isShowingSortSheet = true
+            } label: {
+                Label("Sort", systemImage: "arrow.up.arrow.down")
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.ink)
+                    .lineLimit(1)
+                    .padding(.horizontal, 12)
+                    .frame(height: 46)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 23, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 23, style: .continuous).stroke(AppPalette.primaryText.opacity(0.18), lineWidth: 1) }
+                    .shadow(color: AppPalette.acid.opacity(0.22), radius: 12, y: 7)
+            }
+            .buttonStyle(PremiumPressButtonStyle())
+            .accessibilityLabel("Sort review results")
+        }
+        .padding(14)
+        .background(alignment: .topTrailing) {
+            Circle()
+                .fill(AppPalette.acid.opacity(0.16))
+                .frame(width: 150, height: 150)
+                .blur(radius: 32)
+                .offset(x: 66, y: -76)
+        }
+        .memoryCard(cornerRadius: 28)
     }
 
     private var summaryCard: some View {

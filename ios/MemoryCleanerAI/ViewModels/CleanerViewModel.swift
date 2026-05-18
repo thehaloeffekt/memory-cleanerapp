@@ -18,6 +18,10 @@ final class CleanerViewModel {
     var scannedVideoCount: Int = 0
     var totalVideoScanCount: Int = 0
     var selectedCluster: CleanerCluster?
+    var reviewPath: [CleanerCluster] = []
+    var selectedPhotoIDsByCluster: [String: Set<String>] = [:]
+    var selectedContactIDsByCluster: [String: Set<String>] = [:]
+    var selectedVideoIDsByCluster: [String: Set<String>] = [:]
     var reviewedClusterIDs: Set<String> = []
     var protectedMemoryIDs: Set<String> = ["vacation", "family"]
     var cleanedMB: Int = 0
@@ -178,6 +182,10 @@ final class CleanerViewModel {
         snapshot = photoResult.snapshot
         clusters = photoResult.clusters.filter { $0.kind != .contacts && $0.kind != .videos } + [videoCluster, contactCluster]
         reviewedClusterIDs.removeAll()
+        selectedPhotoIDsByCluster.removeAll()
+        selectedContactIDsByCluster.removeAll()
+        selectedVideoIDsByCluster.removeAll()
+        reviewPath.removeAll()
         PhotoLibraryService.preheatThumbnails(for: clusters)
         scanProgress = 1
         phase = .ready
@@ -186,6 +194,8 @@ final class CleanerViewModel {
 
     func openReview(_ cluster: CleanerCluster) {
         selectedCluster = cluster
+        guard reviewPath.last?.id != cluster.id else { return }
+        reviewPath.append(cluster)
     }
 
     func completeReview(for cluster: CleanerCluster) {
@@ -193,12 +203,44 @@ final class CleanerViewModel {
         cleanedMB += cluster.reclaimableMB
         removedItems += max(0, cluster.itemCount - 1)
         selectedCluster = nil
+        selectedPhotoIDsByCluster[cluster.id] = nil
+        selectedContactIDsByCluster[cluster.id] = nil
+        selectedVideoIDsByCluster[cluster.id] = nil
+        reviewPath.removeAll { $0.id == cluster.id }
         phase = reviewedClusterIDs.count == clusters.count ? .cleaned : .ready
         pulseSeed += 1
     }
 
+    func photoSelection(for clusterID: String, defaultIDs: Set<String>) -> Set<String> {
+        selectedPhotoIDsByCluster[clusterID] ?? defaultIDs
+    }
+
+    func contactSelection(for clusterID: String, defaultIDs: Set<String>) -> Set<String> {
+        selectedContactIDsByCluster[clusterID] ?? defaultIDs
+    }
+
+    func videoSelection(for clusterID: String, defaultIDs: Set<String>) -> Set<String> {
+        selectedVideoIDsByCluster[clusterID] ?? defaultIDs
+    }
+
+    func savePhotoSelection(_ selectedIDs: Set<String>, for clusterID: String) {
+        selectedPhotoIDsByCluster[clusterID] = selectedIDs
+    }
+
+    func saveContactSelection(_ selectedIDs: Set<String>, for clusterID: String) {
+        selectedContactIDsByCluster[clusterID] = selectedIDs
+    }
+
+    func saveVideoSelection(_ selectedIDs: Set<String>, for clusterID: String) {
+        selectedVideoIDsByCluster[clusterID] = selectedIDs
+    }
+
     func restoreDemo() {
         reviewedClusterIDs.removeAll()
+        selectedPhotoIDsByCluster.removeAll()
+        selectedContactIDsByCluster.removeAll()
+        selectedVideoIDsByCluster.removeAll()
+        reviewPath.removeAll()
         clusters = CleanerCluster.samples
         cleanedMB = 0
         removedItems = 0

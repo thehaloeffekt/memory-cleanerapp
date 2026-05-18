@@ -7,7 +7,7 @@ struct ContentView: View {
     var body: some View {
         @Bindable var viewModel = viewModel
 
-        NavigationStack {
+        NavigationStack(path: $viewModel.reviewPath) {
             ZStack {
                 AmbientBackgroundView()
 
@@ -26,14 +26,11 @@ struct ContentView: View {
                 .animation(.snappy(duration: 0.22), value: viewModel.selectedTab)
             }
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: CleanerCluster.self) { cluster in
+                ReviewSheetView(cluster: reviewCluster(for: cluster), viewModel: viewModel)
+            }
         }
         .tint(AppPalette.acid)
-        .sheet(item: $viewModel.selectedCluster) { cluster in
-            ReviewSheetView(cluster: cluster, viewModel: viewModel)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-                .presentationContentInteraction(.scrolls)
-        }
         .task {
             guard !didKickoffScan else { return }
             didKickoffScan = true
@@ -45,6 +42,10 @@ struct ContentView: View {
 
     private var tabBarHorizontalPadding: CGFloat {
         UIDevice.current.userInterfaceIdiom == .pad ? 28 : 16
+    }
+
+    private func reviewCluster(for cluster: CleanerCluster) -> CleanerCluster {
+        viewModel.clusters.first { $0.id == cluster.id } ?? cluster
     }
 
     @ViewBuilder
