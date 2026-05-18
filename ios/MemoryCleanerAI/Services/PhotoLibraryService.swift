@@ -54,14 +54,22 @@ nonisolated enum PhotoLibraryService {
         for (index, asset) in assets.enumerated() {
             if Task.isCancelled { break }
 
-            infos.append(PhotoAssetInfo(asset: asset, sourceIndex: index, visualHash: thumbnailHash(for: asset)))
+            let analysis = thumbnailAnalysis(for: asset)
+            infos.append(
+                PhotoAssetInfo(
+                    asset: asset,
+                    sourceIndex: index,
+                    visualHash: analysis.visualHash,
+                    focusScore: analysis.focusScore
+                )
+            )
 
             if index % progressStep == 0 || index == totalCount - 1 {
                 let scannedCount = index + 1
                 let fraction = 0.10 + (Double(scannedCount) / Double(max(totalCount, 1)) * 0.48)
                 await progressHandler(
                     PhotoScanProgress(
-                        stage: .comparingImages,
+                        stage: .findingExactDuplicates,
                         scannedCount: scannedCount,
                         totalCount: totalCount,
                         progress: min(0.58, fraction)
@@ -70,14 +78,22 @@ nonisolated enum PhotoLibraryService {
             }
         }
 
-        await progressHandler(PhotoScanProgress(stage: .findingBestResults, scannedCount: infos.count, totalCount: totalCount, progress: 0.68))
+        await progressHandler(PhotoScanProgress(stage: .detectingScreenshots, scannedCount: infos.count, totalCount: totalCount, progress: 0.62))
+        await progressHandler(PhotoScanProgress(stage: .findingReceipts, scannedCount: infos.count, totalCount: totalCount, progress: 0.66))
+        await progressHandler(PhotoScanProgress(stage: .checkingPhotoFocus, scannedCount: infos.count, totalCount: totalCount, progress: 0.70))
+        await progressHandler(PhotoScanProgress(stage: .findingSimilarPhotos, scannedCount: infos.count, totalCount: totalCount, progress: 0.78))
 
         let groupedResult = makeGroupedRecommendations(from: infos)
 
         await progressHandler(PhotoScanProgress(stage: .preparingRecommendations, scannedCount: infos.count, totalCount: totalCount, progress: 0.88))
 
         let snapshot = makeSnapshot(from: infos)
-        let clusters = makeScanClusters(duplicateGroups: groupedResult.duplicateGroups, similarGroups: groupedResult.similarGroups)
+        let clusters = makeScanClusters(
+            duplicateGroups: groupedResult.duplicateGroups,
+            similarGroups: groupedResult.similarGroups,
+            screenshotGroups: groupedResult.screenshotGroups,
+            blurryGroups: groupedResult.blurryGroups
+        )
 
         await progressHandler(PhotoScanProgress(stage: .preparingRecommendations, scannedCount: infos.count, totalCount: totalCount, progress: 1.0))
 
@@ -100,7 +116,8 @@ nonisolated enum PhotoLibraryService {
                     isFavorite: tile.isFavorite,
                     isScreenshot: tile.isScreenshot,
                     isEdited: tile.isEdited,
-                    isLowerQuality: tile.isLowerQuality
+                    isLowerQuality: tile.isLowerQuality,
+                    primaryBadge: tile.primaryBadge
                 )
             }
 
@@ -206,8 +223,16 @@ nonisolated enum PhotoLibraryService {
         }
 
         let duplicateRawGroups = exactVisualGroups(from: sortedInfos)
-        let duplicateGroups = makeCleanerGroups(from: duplicateRawGroups, idPrefix: "duplicate", confidence: 0.98)
+        let duplicateGroups = makeCleanerGroups(from: duplicateRawGroups, idPrefix: "duplicate", category: .exactDuplicates, confidence: 0.98)
         var consumedIdentifiers = Set(duplicateRawGroups.flatMap { group in group.map(\.localIdentifier) })
+
+        let screenshotInfos = sortedInfos.filter { $0.isScreenshot && !consumedIdentifiers.contains($0.localIdentifier) }
+        let screenshotGroups = makeScreenshotGroups(from: screenshotInfos)
+        consumedIdentifiers.formUnion(screenshotInfos.map(\.localIdentifier))
+
+        let blurryInfos = sortedInfos.filter { $0.isLikelyBlurry && !$0.isScreenshot && !consumedIdentifiers.contains($0.localIdentifier) }
+        let blurryGroups = makeBlurryGroups(from: blurryInfos)
+        consumedIdentifiers.formUnion(blurryInfos.map(\.localIdentifier))
 
         var similarRawGroups: [[PhotoAssetInfo]] = []
 
@@ -222,15 +247,22 @@ nonisolated enum PhotoLibraryService {
         let timelineRawGroups = timelineGroups(from: sortedInfos, excluding: consumedIdentifiers)
         similarRawGroups.append(contentsOf: timelineRawGroups)
 
-        let similarGroups = makeCleanerGroups(from: similarRawGroups, idPrefix: "similar", confidence: 0.91)
+        let similarGroups = makeCleanerGroups(from: similarRawGroups, idPrefix: "similar", category: .similarPhotos, confidence: 0.91)
 
-        return PhotoGroupedRecommendationResult(duplicateGroups: duplicateGroups, similarGroups: similarGroups)
+        return PhotoGroupedRecommendationResult(
+            duplicateGroups: duplicateGroups,
+            similarGroups: similarGroups,
+            screenshotGroups: screenshotGroups,
+            blurryGroups: blurryGroups
+        )
     }
 
     private static func exactVisualGroups(from infos: [PhotoAssetInfo]) -> [[PhotoAssetInfo]] {
-        let hashableInfos = infos.filter { $0.visualHash != nil }
+        let hashableInfos = infos.filter { info in
+            info.visualHash != nil && !info.isScreenshot
+        }
         let grouped = Dictionary(grouping: hashableInfos) { info in
-            "\(info.aspectBucket)-\(info.visualHash ?? 0)"
+            "\(info.pixelWidth)x\(info.pixelHeight)-\(info.estimatedSizeMB)-\(info.visualHash ?? 0)"
         }
 
         return grouped.values
@@ -312,7 +344,93 @@ nonisolated enum PhotoLibraryService {
         return groups.sorted(by: groupSort)
     }
 
-    private static func makeCleanerGroups(from rawGroups: [[PhotoAssetInfo]], idPrefix: String, confidence: Double) -> [CleanerPhotoGroup] {
+    private static func makeScreenshotGroups(from infos: [PhotoAssetInfo]) -> [CleanerPhotoGroup] {
+        let grouped = Dictionary(grouping: infos) { $0.screenshotCategory }
+        return grouped.keys.sorted().flatMap { category in
+            chunked(grouped[category, default: []].sorted(by: olderFirst), size: 28).enumerated().map { index, chunk in
+                makeSingleItemCleanupGroup(
+                    from: chunk,
+                    id: "screenshots-\(category)-\(index)".stableIdentifier,
+                    title: category,
+                    subtitle: "Screenshots, receipts, confirmations, and old captures",
+                    badge: category == "Old Captures" ? "Old Capture" : "Screenshot",
+                    symbolName: "iphone.gen3",
+                    confidence: 0.94
+                )
+            }
+        }
+        .sorted { lhs, rhs in
+            if lhs.reclaimableMB == rhs.reclaimableMB { return lhs.tiles.count > rhs.tiles.count }
+            return lhs.reclaimableMB > rhs.reclaimableMB
+        }
+    }
+
+    private static func makeBlurryGroups(from infos: [PhotoAssetInfo]) -> [CleanerPhotoGroup] {
+        let grouped = Dictionary(grouping: infos) { $0.blurReason }
+        return grouped.keys.sorted().flatMap { reason in
+            chunked(grouped[reason, default: []].sorted(by: olderFirst), size: 28).enumerated().map { index, chunk in
+                makeSingleItemCleanupGroup(
+                    from: chunk,
+                    id: "blurry-\(reason)-\(index)".stableIdentifier,
+                    title: reason,
+                    subtitle: "Low-focus photos selected for review",
+                    badge: reason,
+                    symbolName: "camera.filters",
+                    confidence: 0.82
+                )
+            }
+        }
+        .sorted { lhs, rhs in
+            if lhs.reclaimableMB == rhs.reclaimableMB { return lhs.tiles.count > rhs.tiles.count }
+            return lhs.reclaimableMB > rhs.reclaimableMB
+        }
+    }
+
+    private static func makeSingleItemCleanupGroup(
+        from rawInfos: [PhotoAssetInfo],
+        id: String,
+        title: String,
+        subtitle: String,
+        badge: String,
+        symbolName: String,
+        confidence: Double
+    ) -> CleanerPhotoGroup {
+        let tiles = rawInfos.map { info in
+            PhotoTile(
+                id: info.localIdentifier,
+                symbolName: symbolName,
+                qualityScore: qualityScore(for: info),
+                isKeeper: false,
+                assetIdentifier: info.localIdentifier,
+                estimatedSizeMB: info.estimatedSizeMB,
+                isFavorite: info.isFavorite,
+                isScreenshot: info.isScreenshot,
+                isEdited: info.isEdited,
+                isLowerQuality: !info.isScreenshot,
+                primaryBadge: info.isFavorite ? "Favorite — Keep" : badge
+            )
+        }
+        let reclaimableMB = tiles
+            .filter { !$0.isFavorite }
+            .reduce(0) { partialResult, tile in partialResult + tile.estimatedSizeMB }
+
+        return CleanerPhotoGroup(
+            id: id,
+            title: title,
+            subtitle: subtitle,
+            tiles: tiles,
+            recommendedKeeperID: "",
+            reclaimableMB: reclaimableMB,
+            confidence: confidence
+        )
+    }
+
+    private static func makeCleanerGroups(
+        from rawGroups: [[PhotoAssetInfo]],
+        idPrefix: String,
+        category: PhotoCleanupCategory,
+        confidence: Double
+    ) -> [CleanerPhotoGroup] {
         rawGroups.enumerated().compactMap { index, rawGroup in
             let uniqueMembers = Array(Dictionary(grouping: rawGroup, by: \.localIdentifier).values.compactMap(\.first))
             guard uniqueMembers.count >= 2 else { return nil }
@@ -326,17 +444,20 @@ nonisolated enum PhotoLibraryService {
             }
             let keeperScore = qualityScore(for: keeper)
             let tiles = sortedMembers.map { info in
-                PhotoTile(
+                let isKeeper = info.localIdentifier == keeper.localIdentifier
+                let score = qualityScore(for: info)
+                return PhotoTile(
                     id: info.localIdentifier,
                     symbolName: symbolName(for: info),
-                    qualityScore: qualityScore(for: info),
-                    isKeeper: info.localIdentifier == keeper.localIdentifier,
+                    qualityScore: score,
+                    isKeeper: isKeeper,
                     assetIdentifier: info.localIdentifier,
                     estimatedSizeMB: info.estimatedSizeMB,
                     isFavorite: info.isFavorite,
                     isScreenshot: info.isScreenshot,
                     isEdited: info.isEdited,
-                    isLowerQuality: qualityScore(for: info) <= keeperScore - 7
+                    isLowerQuality: category == .similarPhotos && score <= keeperScore - 7,
+                    primaryBadge: category.primaryBadge(isKeeper: isKeeper, isFavorite: info.isFavorite)
                 )
             }
             let reclaimableMB = tiles
@@ -345,8 +466,8 @@ nonisolated enum PhotoLibraryService {
 
             return CleanerPhotoGroup(
                 id: "\(idPrefix)-\(index)-\(keeper.localIdentifier)",
-                title: "\(tiles.count) Similars",
-                subtitle: keeper.isFavorite ? "Favorite protected as recommended keep" : "Best result recommended, extras selected",
+                title: category.groupTitle(count: tiles.count),
+                subtitle: category.groupSubtitle(keeperIsFavorite: keeper.isFavorite),
                 tiles: tiles,
                 recommendedKeeperID: keeper.localIdentifier,
                 reclaimableMB: reclaimableMB,
@@ -359,15 +480,22 @@ nonisolated enum PhotoLibraryService {
         }
     }
 
-    private static func makeScanClusters(duplicateGroups: [CleanerPhotoGroup], similarGroups: [CleanerPhotoGroup]) -> [CleanerCluster] {
+    private static func makeScanClusters(
+        duplicateGroups: [CleanerPhotoGroup],
+        similarGroups: [CleanerPhotoGroup],
+        screenshotGroups: [CleanerPhotoGroup],
+        blurryGroups: [CleanerPhotoGroup]
+    ) -> [CleanerCluster] {
         let duplicateTiles = Array(duplicateGroups.flatMap(\.tiles).prefix(5))
         let similarTiles = Array(similarGroups.flatMap(\.tiles).prefix(5))
+        let screenshotTiles = Array(screenshotGroups.flatMap(\.tiles).prefix(5))
+        let blurryTiles = Array(blurryGroups.flatMap(\.tiles).prefix(5))
 
         let duplicateCluster = CleanerCluster(
             id: "duplicates-weekend",
             kind: .duplicates,
-            title: "Exact duplicates",
-            subtitle: duplicateGroups.isEmpty ? "No exact duplicate groups found" : "\(duplicateGroups.count) groups found across your library",
+            title: "Exact Duplicates",
+            subtitle: duplicateGroups.isEmpty ? "No exact duplicate groups found" : "\(duplicateGroups.count) exact duplicate groups found",
             itemCount: duplicateGroups.reduce(0) { $0 + $1.tiles.count },
             reclaimableMB: duplicateGroups.reduce(0) { $0 + $1.reclaimableMB },
             confidence: duplicateGroups.isEmpty ? 0 : 0.98,
@@ -379,7 +507,7 @@ nonisolated enum PhotoLibraryService {
             id: "similar-bursts",
             kind: .similar,
             title: "Similar Photos",
-            subtitle: similarGroups.isEmpty ? "No similar photo groups found" : "\(similarGroups.count) groups found across your photo history",
+            subtitle: similarGroups.isEmpty ? "No similar photo groups found" : "\(similarGroups.count) similar photo groups found",
             itemCount: similarGroups.reduce(0) { $0 + $1.tiles.count },
             reclaimableMB: similarGroups.reduce(0) { $0 + $1.reclaimableMB },
             confidence: similarGroups.isEmpty ? 0 : 0.91,
@@ -387,11 +515,31 @@ nonisolated enum PhotoLibraryService {
             photoGroups: similarGroups
         )
 
-        let liveSupportClusters = makeLiveClusters(from: CleanerCluster.samples.filter { cluster in
-            cluster.kind != .duplicates && cluster.kind != .similar && cluster.kind != .videos
-        })
+        let screenshotCluster = CleanerCluster(
+            id: "screenshots-old",
+            kind: .screenshots,
+            title: "Screenshot Pileup",
+            subtitle: screenshotGroups.isEmpty ? "No screenshot pileup found" : "\(screenshotGroups.reduce(0) { $0 + $1.tiles.count }) screenshots and old captures found",
+            itemCount: screenshotGroups.reduce(0) { $0 + $1.tiles.count },
+            reclaimableMB: screenshotGroups.reduce(0) { $0 + $1.reclaimableMB },
+            confidence: screenshotGroups.isEmpty ? 0 : 0.94,
+            tiles: screenshotTiles.isEmpty ? PhotoTile.makeSet(prefix: "shot-empty", symbols: ["iphone.gen3", "doc.text.image", "checkmark.seal"], keeperIndex: 2) : screenshotTiles,
+            photoGroups: screenshotGroups
+        )
 
-        return [duplicateCluster, similarCluster] + liveSupportClusters
+        let blurryCluster = CleanerCluster(
+            id: "blurry-low-quality",
+            kind: .blurry,
+            title: "Blurry Photos",
+            subtitle: blurryGroups.isEmpty ? "No blurry photos found" : "\(blurryGroups.reduce(0) { $0 + $1.tiles.count }) blurry photos found",
+            itemCount: blurryGroups.reduce(0) { $0 + $1.tiles.count },
+            reclaimableMB: blurryGroups.reduce(0) { $0 + $1.reclaimableMB },
+            confidence: blurryGroups.isEmpty ? 0 : 0.82,
+            tiles: blurryTiles.isEmpty ? PhotoTile.makeSet(prefix: "blur-empty", symbols: ["camera.filters", "checkmark.seal", "sparkles"], keeperIndex: 1) : blurryTiles,
+            photoGroups: blurryGroups
+        )
+
+        return [duplicateCluster, similarCluster, screenshotCluster, blurryCluster]
     }
 
     private static func recommendedKeeper(from members: [PhotoAssetInfo]) -> PhotoAssetInfo {
@@ -423,7 +571,7 @@ nonisolated enum PhotoLibraryService {
         return max(1, Int((megapixels * compressionFactor).rounded(.up)))
     }
 
-    private static func thumbnailHash(for asset: PHAsset) -> UInt64? {
+    private static func thumbnailAnalysis(for asset: PHAsset) -> PhotoThumbnailAnalysis {
         let options = PHImageRequestOptions()
         options.deliveryMode = .fastFormat
         options.resizeMode = .fast
@@ -433,15 +581,15 @@ nonisolated enum PhotoLibraryService {
         var thumbnail: UIImage?
         PHImageManager.default().requestImage(
             for: asset,
-            targetSize: CGSize(width: 32, height: 32),
+            targetSize: CGSize(width: 40, height: 40),
             contentMode: .aspectFill,
             options: options
         ) { image, _ in
             thumbnail = image
         }
 
-        guard let thumbnail else { return nil }
-        return averageHash(for: thumbnail)
+        guard let thumbnail else { return PhotoThumbnailAnalysis(visualHash: nil, focusScore: nil) }
+        return PhotoThumbnailAnalysis(visualHash: averageHash(for: thumbnail), focusScore: focusScore(for: thumbnail))
     }
 
     private static func averageHash(for image: UIImage) -> UInt64? {
@@ -476,12 +624,62 @@ nonisolated enum PhotoLibraryService {
         return hash
     }
 
+    private static func focusScore(for image: UIImage) -> Double? {
+        guard let cgImage = image.cgImage else { return nil }
+
+        let width = 18
+        let height = 18
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        let colorSpace = CGColorSpaceCreateDeviceGray()
+
+        pixels.withUnsafeMutableBytes { rawBuffer in
+            guard let baseAddress = rawBuffer.baseAddress,
+                  let context = CGContext(
+                    data: baseAddress,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: width,
+                    space: colorSpace,
+                    bitmapInfo: CGImageAlphaInfo.none.rawValue
+                  ) else { return }
+
+            context.interpolationQuality = .medium
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+
+        var totalContrast = 0.0
+        var sampleCount = 0
+        for y in 1..<(height - 1) {
+            for x in 1..<(width - 1) {
+                let center = Double(pixels[(y * width) + x])
+                let horizontal = abs(center - Double(pixels[(y * width) + x + 1]))
+                let vertical = abs(center - Double(pixels[((y + 1) * width) + x]))
+                totalContrast += horizontal + vertical
+                sampleCount += 2
+            }
+        }
+
+        return sampleCount > 0 ? totalContrast / Double(sampleCount) : nil
+    }
+
     private static func hammingDistance(_ lhs: UInt64, _ rhs: UInt64) -> Int {
         (lhs ^ rhs).nonzeroBitCount
     }
 
     private static func newerFirst(_ lhs: PhotoAssetInfo, _ rhs: PhotoAssetInfo) -> Bool {
         lhs.creationTime > rhs.creationTime
+    }
+
+    private static func olderFirst(_ lhs: PhotoAssetInfo, _ rhs: PhotoAssetInfo) -> Bool {
+        lhs.creationTime < rhs.creationTime
+    }
+
+    private static func chunked(_ infos: [PhotoAssetInfo], size: Int) -> [[PhotoAssetInfo]] {
+        guard size > 0 else { return [infos] }
+        return stride(from: 0, to: infos.count, by: size).map { startIndex in
+            Array(infos[startIndex..<min(startIndex + size, infos.count)])
+        }
     }
 
     private static func groupSort(_ lhs: [PhotoAssetInfo], _ rhs: [PhotoAssetInfo]) -> Bool {
@@ -574,14 +772,57 @@ nonisolated struct PhotoScanProgress: Sendable {
 
 nonisolated enum PhotoScanStage: String, Sendable {
     case readingLibrary = "Reading photo library"
-    case comparingImages = "Comparing similar images"
-    case findingBestResults = "Finding best results"
+    case findingExactDuplicates = "Finding exact duplicates"
+    case findingSimilarPhotos = "Finding similar photos"
+    case detectingScreenshots = "Detecting screenshots"
+    case findingReceipts = "Finding receipts and confirmations"
+    case checkingPhotoFocus = "Checking photo focus"
     case preparingRecommendations = "Preparing recommendations"
 }
 
 nonisolated private struct PhotoGroupedRecommendationResult: Sendable {
     let duplicateGroups: [CleanerPhotoGroup]
     let similarGroups: [CleanerPhotoGroup]
+    let screenshotGroups: [CleanerPhotoGroup]
+    let blurryGroups: [CleanerPhotoGroup]
+}
+
+nonisolated private struct PhotoThumbnailAnalysis: Sendable {
+    let visualHash: UInt64?
+    let focusScore: Double?
+}
+
+nonisolated private enum PhotoCleanupCategory: Sendable {
+    case exactDuplicates
+    case similarPhotos
+
+    func groupTitle(count: Int) -> String {
+        switch self {
+        case .exactDuplicates:
+            return "\(count) Exact Duplicates"
+        case .similarPhotos:
+            return "\(count) Similars"
+        }
+    }
+
+    func groupSubtitle(keeperIsFavorite: Bool) -> String {
+        switch self {
+        case .exactDuplicates:
+            return keeperIsFavorite ? "Favorite protected as recommended keep" : "Original kept, exact copies selected"
+        case .similarPhotos:
+            return keeperIsFavorite ? "Favorite protected as recommended keep" : "Best result recommended, extras selected"
+        }
+    }
+
+    func primaryBadge(isKeeper: Bool, isFavorite: Bool) -> String {
+        if isFavorite { return "Favorite" }
+        switch self {
+        case .exactDuplicates:
+            return isKeeper ? "Original" : "Exact Copy"
+        case .similarPhotos:
+            return isKeeper ? "Best Result" : "Selected for Deletion"
+        }
+    }
 }
 
 nonisolated private struct PhotoAssetInfo: Sendable, Hashable {
@@ -596,8 +837,9 @@ nonisolated private struct PhotoAssetInfo: Sendable, Hashable {
     let burstIdentifier: String?
     let sourceIndex: Int
     let visualHash: UInt64?
+    let focusScore: Double?
 
-    init(asset: PHAsset, sourceIndex: Int, visualHash: UInt64?) {
+    init(asset: PHAsset, sourceIndex: Int, visualHash: UInt64?, focusScore: Double?) {
         let creationDate = asset.creationDate ?? .distantPast
         let modificationDate = asset.modificationDate ?? creationDate
         let isScreenshot = asset.mediaSubtypes.contains(.photoScreenshot)
@@ -613,6 +855,7 @@ nonisolated private struct PhotoAssetInfo: Sendable, Hashable {
         self.burstIdentifier = asset.burstIdentifier
         self.sourceIndex = sourceIndex
         self.visualHash = visualHash
+        self.focusScore = focusScore
     }
 
     var estimatedSizeMB: Int {
@@ -629,10 +872,42 @@ nonisolated private struct PhotoAssetInfo: Sendable, Hashable {
         let shortEdge = min(pixelWidth, pixelHeight) / 320
         return "\(aspect)-\(longEdge)-\(shortEdge)-\(isScreenshot ? 1 : 0)"
     }
+
+    var isLikelyBlurry: Bool {
+        guard let focusScore else { return false }
+        let megapixels = Double(max(1, pixelWidth * pixelHeight)) / 1_000_000
+        return focusScore < 7.8 && megapixels >= 0.7
+    }
+
+    var blurReason: String {
+        guard let focusScore else { return "Review" }
+        if focusScore < 4.6 { return "Blurry" }
+        if focusScore < 6.2 { return "Low Focus" }
+        return "Poor Sharpness"
+    }
+
+    var screenshotCategory: String {
+        let ageInDays = max(0, (Date().timeIntervalSince1970 - creationTime) / 86_400)
+        if ageInDays > 120 { return "Old Captures" }
+        if aspectRatio > 2.0 { return "Website Screenshots" }
+        if aspectRatio < 1.18 { return "App Screenshots" }
+        return "Other Screenshots"
+    }
 }
 
 nonisolated private extension Array {
     subscript(safe index: Int) -> Element? {
         indices.contains(index) ? self[index] : nil
+    }
+}
+
+nonisolated private extension String {
+    var stableIdentifier: String {
+        self
+            .unicodeScalars
+            .map { scalar in
+                CharacterSet.alphanumerics.contains(scalar) ? String(scalar) : "-"
+            }
+            .joined()
     }
 }

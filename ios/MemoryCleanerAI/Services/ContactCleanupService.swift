@@ -41,7 +41,7 @@ nonisolated enum ContactCleanupService {
             let groupedResult = makeGroupedRecommendations(from: contacts)
             await progressHandler(ContactScanProgress(stage: .matchingPhoneNumbers, scannedCount: contacts.count, totalCount: contacts.count, progress: 0.52))
             await progressHandler(ContactScanProgress(stage: .matchingEmailAddresses, scannedCount: contacts.count, totalCount: contacts.count, progress: 0.66))
-            await progressHandler(ContactScanProgress(stage: .checkingIncompleteContacts, scannedCount: contacts.count, totalCount: contacts.count, progress: 0.80))
+            await progressHandler(ContactScanProgress(stage: .preparingMergeRecommendations, scannedCount: contacts.count, totalCount: contacts.count, progress: 0.80))
 
             let summary = makeSummary(from: contacts, groups: groupedResult.groups)
             await progressHandler(ContactScanProgress(stage: .preparingRecommendations, scannedCount: contacts.count, totalCount: contacts.count, progress: 1.0))
@@ -72,7 +72,7 @@ nonisolated enum ContactCleanupService {
             id: "duplicate-contacts",
             kind: .contacts,
             title: "Duplicate Contacts",
-            subtitle: result.groups.isEmpty ? "No duplicate or incomplete contacts found" : "\(result.groups.count) contact cleanup groups found",
+            subtitle: result.groups.isEmpty ? "No duplicate contacts found" : "\(result.groups.count) duplicate contact groups found",
             itemCount: groupedContactCount,
             reclaimableMB: 0,
             confidence: confidence,
@@ -94,6 +94,9 @@ nonisolated enum ContactCleanupService {
             CNContactPhoneNumbersKey as CNKeyDescriptor,
             CNContactEmailAddressesKey as CNKeyDescriptor,
             CNContactPostalAddressesKey as CNKeyDescriptor,
+            CNContactBirthdayKey as CNKeyDescriptor,
+            CNContactUrlAddressesKey as CNKeyDescriptor,
+            CNContactSocialProfilesKey as CNKeyDescriptor,
             CNContactImageDataAvailableKey as CNKeyDescriptor
         ]
         let request = CNContactFetchRequest(keysToFetch: keys)
@@ -169,35 +172,6 @@ nonisolated enum ContactCleanupService {
             consumedIdentifiers.formUnion(rawGroup.map(\.identifier))
         }
 
-        let emptyContacts = contacts.filter { $0.isEmpty && !consumedIdentifiers.contains($0.identifier) }
-        for (index, chunk) in chunked(emptyContacts, size: 18).enumerated() {
-            groups.append(
-                makeCleanupGroup(
-                    chunk,
-                    id: "empty-contacts-\(index)",
-                    reasonBadge: "Empty",
-                    titleMode: .empty,
-                    suggestedAction: "Delete empty contact",
-                    confidence: 0.99
-                )
-            )
-            consumedIdentifiers.formUnion(chunk.map(\.identifier))
-        }
-
-        let incompleteContacts = contacts.filter { $0.isIncomplete && !$0.isEmpty && !consumedIdentifiers.contains($0.identifier) }
-        for (index, chunk) in chunked(incompleteContacts, size: 18).enumerated() {
-            groups.append(
-                makeCleanupGroup(
-                    chunk,
-                    id: "incomplete-contacts-\(index)",
-                    reasonBadge: "Incomplete",
-                    titleMode: .incomplete,
-                    suggestedAction: "Complete missing information",
-                    confidence: 0.78
-                )
-            )
-        }
-
         return ContactGroupedRecommendationResult(groups: groups.sorted(by: contactGroupSort))
     }
 
@@ -251,7 +225,8 @@ nonisolated enum ContactCleanupService {
                     candidate.identifier != contact.identifier &&
                     !usedIdentifiers.contains(candidate.identifier) &&
                     abs(candidate.normalizedName.count - contact.normalizedName.count) <= 3 &&
-                    levenshteinDistance(candidate.normalizedName, contact.normalizedName, maxDistance: 2) <= 2
+                    levenshteinDistance(candidate.normalizedName, contact.normalizedName, maxDistance: 2) <= 2 &&
+                    contact.hasMatchingContactSignal(with: candidate)
                 }
                 guard !matches.isEmpty else { continue }
                 let group = uniqueContacts(from: [contact] + matches)
@@ -308,7 +283,7 @@ nonisolated enum ContactCleanupService {
     ) -> ContactCleanupItem {
         var badges = contact.badges
         if !badges.contains(reasonBadge) { badges.insert(reasonBadge, at: 0) }
-        if isKeeper { badges.insert("Best Result", at: 0) }
+        if isKeeper { badges.insert("Recommended Main Contact", at: 0) }
 
         return ContactCleanupItem(
             id: "\(titleMode.rawValue)-\(contact.identifier)".stableIdentifier,
@@ -318,6 +293,8 @@ nonisolated enum ContactCleanupService {
             phoneNumber: contact.displayPhoneNumber,
             emailAddress: contact.displayEmailAddress,
             organization: contact.organizationDisplay,
+            detailFields: contact.detailFields,
+            mergePreviewFields: contact.mergePreviewFields,
             qualityScore: contact.qualityScore,
             isKeeper: isKeeper,
             isProtected: false,
@@ -338,8 +315,10 @@ nonisolated enum ContactCleanupService {
         let recommendedMergeCount = groups
             .filter { $0.recommendedKeeperID != nil }
             .reduce(0) { $0 + $1.selectedCleanupCount }
-        let incompleteCount = contacts.filter { $0.isIncomplete && !$0.isEmpty }.count
-        let emptyCount = contacts.filter(\.isEmpty).count
+        let duplicateContactIdentifiers = Set(groups.flatMap { group in group.contacts.map(\.contactIdentifier) })
+        let duplicateContacts = contacts.filter { duplicateContactIdentifiers.contains($0.identifier) }
+        let incompleteCount = duplicateContacts.filter { $0.isIncomplete && !$0.isEmpty }.count
+        let emptyCount = duplicateContacts.filter(\.isEmpty).count
         let cleanupActions = groups.reduce(0) { $0 + $1.selectedCleanupCount }
 
         return ContactsScanSummary(
@@ -359,9 +338,9 @@ nonisolated enum ContactCleanupService {
         case .similar:
             "\(count) Similar Contacts"
         case .incomplete:
-            "Incomplete Contacts"
+            "\(count) Duplicates"
         case .empty:
-            "Empty Contacts"
+            "\(count) Duplicates"
         }
     }
 
@@ -370,23 +349,16 @@ nonisolated enum ContactCleanupService {
         case .duplicates:
             keeper == nil ? "Review matching contact cards" : "Best contact recommended, duplicates selected"
         case .similar:
-            "Possible match based on similar names"
+            "Similar name with matching phone, email, or company"
         case .incomplete:
-            "\(count) contact cards missing key information"
+            "Duplicate contact cards with missing fields"
         case .empty:
-            "\(count) contact cards have no useful information"
+            "Duplicate contact cards with no useful information"
         }
     }
 
     private static func uniqueContacts(from contacts: [ContactInfo]) -> [ContactInfo] {
         Array(Dictionary(grouping: contacts, by: \.identifier).values.compactMap(\.first))
-    }
-
-    private static func chunked(_ contacts: [ContactInfo], size: Int) -> [[ContactInfo]] {
-        guard size > 0 else { return [contacts] }
-        return stride(from: 0, to: contacts.count, by: size).map { startIndex in
-            Array(contacts[startIndex..<min(startIndex + size, contacts.count)])
-        }
     }
 
     private static func contactGroupSort(_ lhs: ContactCleanupGroup, _ rhs: ContactCleanupGroup) -> Bool {
@@ -477,7 +449,7 @@ nonisolated enum ContactScanStage: String, Sendable {
     case findingDuplicateNames = "Finding duplicate names"
     case matchingPhoneNumbers = "Matching phone numbers"
     case matchingEmailAddresses = "Matching email addresses"
-    case checkingIncompleteContacts = "Checking incomplete contacts"
+    case preparingMergeRecommendations = "Preparing merge recommendations"
     case preparingRecommendations = "Preparing cleanup recommendations"
 }
 
@@ -513,6 +485,9 @@ nonisolated private struct ContactInfo: Hashable, Sendable {
     let organizationName: String
     let jobTitle: String
     let postalAddressCount: Int
+    let birthdayText: String?
+    let websiteCount: Int
+    let socialProfileCount: Int
     let hasAvatar: Bool
 
     init(contact: CNContact) {
@@ -541,6 +516,9 @@ nonisolated private struct ContactInfo: Hashable, Sendable {
         self.organizationName = contact.organizationName
         self.jobTitle = contact.jobTitle
         self.postalAddressCount = contact.postalAddresses.count
+        self.birthdayText = ContactInfo.birthdayText(from: contact.birthday)
+        self.websiteCount = contact.urlAddresses.count
+        self.socialProfileCount = contact.socialProfiles.count
         self.hasAvatar = contact.imageDataAvailable
     }
 
@@ -559,9 +537,36 @@ nonisolated private struct ContactInfo: Hashable, Sendable {
         return nil
     }
 
+    var detailFields: [String] {
+        var fields: [String] = []
+        if !phoneNumbers.isEmpty { fields.append("\(phoneNumbers.count) phone") }
+        if !emailAddresses.isEmpty { fields.append("\(emailAddresses.count) email") }
+        if !organizationName.isEmpty { fields.append("Company") }
+        if !jobTitle.isEmpty { fields.append("Job title") }
+        if postalAddressCount > 0 { fields.append("\(postalAddressCount) address") }
+        if birthdayText != nil { fields.append("Birthday") }
+        if websiteCount > 0 { fields.append("\(websiteCount) website") }
+        if socialProfileCount > 0 { fields.append("\(socialProfileCount) social") }
+        if hasAvatar { fields.append("Photo") }
+        return fields
+    }
+
+    var mergePreviewFields: [String] {
+        var fields: [String] = []
+        fields.append("Name: \(displayName)")
+        if let displayPhoneNumber { fields.append("Phone: \(displayPhoneNumber)") }
+        if let displayEmailAddress { fields.append("Email: \(displayEmailAddress)") }
+        if let organizationDisplay { fields.append("Work: \(organizationDisplay)") }
+        if postalAddressCount > 0 { fields.append("Addresses: \(postalAddressCount)") }
+        if let birthdayText { fields.append("Birthday: \(birthdayText)") }
+        if websiteCount > 0 { fields.append("Websites: \(websiteCount)") }
+        if socialProfileCount > 0 { fields.append("Social profiles: \(socialProfileCount)") }
+        return fields
+    }
+
     var badges: [String] {
         var output: [String] = []
-        if isEmpty { output.append("Empty") }
+        output.append("Duplicate Contact")
         if normalizedName.isEmpty { output.append("Missing Name") }
         if phoneNumbers.isEmpty { output.append("Missing Phone") }
         if emailAddresses.isEmpty { output.append("Missing Email") }
@@ -577,7 +582,23 @@ nonisolated private struct ContactInfo: Hashable, Sendable {
         let avatarScore = hasAvatar ? 8 : 0
         let workScore = (!organizationName.isEmpty || !jobTitle.isEmpty) ? 8 : 0
         let addressScore = min(8, postalAddressCount * 4)
-        return min(100, max(12, 22 + nameScore + phoneScore + emailScore + avatarScore + workScore + addressScore))
+        let extendedScore = min(6, (websiteCount + socialProfileCount) * 2) + (birthdayText == nil ? 0 : 3)
+        return min(100, max(12, 22 + nameScore + phoneScore + emailScore + avatarScore + workScore + addressScore + extendedScore))
+    }
+
+    func hasMatchingContactSignal(with other: ContactInfo) -> Bool {
+        if !phoneNumbers.isEmpty && !Set(phoneNumbers).isDisjoint(with: Set(other.phoneNumbers)) { return true }
+        if !emailAddresses.isEmpty && !Set(emailAddresses).isDisjoint(with: Set(other.emailAddresses)) { return true }
+        if !organizationName.isEmpty && organizationName.caseInsensitiveCompare(other.organizationName) == .orderedSame { return true }
+        return false
+    }
+
+    private static func birthdayText(from components: DateComponents?) -> String? {
+        guard let components else { return nil }
+        let month = components.month.map(String.init) ?? "--"
+        let day = components.day.map(String.init) ?? "--"
+        if let year = components.year { return "\(month)/\(day)/\(year)" }
+        return "\(month)/\(day)"
     }
 
     private static func makeInitials(from name: String) -> String {

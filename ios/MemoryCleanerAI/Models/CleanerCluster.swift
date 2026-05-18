@@ -49,7 +49,7 @@ nonisolated struct CleanerCluster: Identifiable, Hashable, Sendable {
         CleanerCluster(
             id: "duplicates-weekend",
             kind: .duplicates,
-            title: "Exact duplicates",
+            title: "Exact Duplicates",
             subtitle: "AI found repeated saves and shared copies",
             itemCount: 438,
             reclaimableMB: 3180,
@@ -100,7 +100,7 @@ nonisolated struct CleanerCluster: Identifiable, Hashable, Sendable {
             id: "duplicate-contacts",
             kind: .contacts,
             title: "Duplicate Contacts",
-            subtitle: "Find duplicate, incomplete, and empty contact cards",
+            subtitle: "Find duplicate contact cards that can be safely merged",
             itemCount: 0,
             reclaimableMB: 0,
             confidence: 0.0,

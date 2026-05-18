@@ -114,7 +114,7 @@ struct CleanerClusterCardView: View, Equatable {
         case .similar:
             AppPalette.yellowGlow
         case .screenshots:
-            AppPalette.electricMint
+            AppPalette.acid.opacity(0.74)
         case .blurry:
             AppPalette.acid.opacity(0.88)
         case .videos:

@@ -72,7 +72,8 @@ nonisolated enum VideoLibraryService {
                     isFavorite: video.isFavorite,
                     isScreenshot: false,
                     isEdited: video.badges.contains("Edited"),
-                    isLowerQuality: false
+                    isLowerQuality: false,
+                    primaryBadge: video.cleanupAction
                 )
             }
         }.prefix(5))

@@ -127,15 +127,15 @@ struct ReviewSheetView: View {
                     Text("Quality score: \(previewTile.qualityScore). This placeholder represents a full-size preview before deletion.")
                 }
             }
-            .alert("Review & Merge", isPresented: $isShowingContactConfirmation) {
+            .alert("Review Merge", isPresented: $isShowingContactConfirmation) {
                 Button("Cancel", role: .cancel) { }
-                Button("Confirm Cleanup") {
+                Button("Confirm Merge") {
                     withAnimation(.snappy) {
                         viewModel.completeReview(for: cluster)
                     }
                 }
             } message: {
-                Text("Memory Cleaner AI will preserve the recommended best contact in each group and review \(selectedContactIDs.count) selected cleanup actions. No unique information is removed without this confirmation.")
+                Text("Memory Cleaner AI will preserve the recommended main contact in each duplicate group and merge \(selectedContactIDs.count) selected duplicate contacts. Unique phone numbers, emails, addresses, notes, websites, and profile details are preserved in the merge preview before changes are confirmed.")
             }
             .alert("Review & Compress", isPresented: $isShowingVideoConfirmation) {
                 Button("Cancel", role: .cancel) { }
@@ -211,10 +211,10 @@ struct ReviewSheetView: View {
             }
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
-                metric("Similar Groups Found", value: "\(cluster.photoGroups.count)")
-                metric("Photos Reviewed", value: "\(reviewedPhotoCount.compactCountFormatted)")
+                metric(photoGroupMetricTitle, value: "\(cluster.photoGroups.count)")
+                metric(photoReviewedMetricTitle, value: "\(reviewedPhotoCount.compactCountFormatted)")
                 metric("Recommended for Deletion", value: "\(selectedTileIDs.count.compactCountFormatted)")
-                metric("Recommended to Keep", value: "\(recommendedKeepCount.compactCountFormatted)")
+                metric(photoKeepMetricTitle, value: "\(recommendedKeepCount.compactCountFormatted)")
             }
         }
         .padding(18)
@@ -323,10 +323,10 @@ struct ReviewSheetView: View {
                 .font(.system(size: 42, weight: .black))
                 .foregroundStyle(AppPalette.acid)
                 .shadow(color: AppPalette.acid.opacity(0.48), radius: 18)
-            Text("No Similar Photos Found")
+            Text(photoEmptyTitle)
                 .font(.system(.title3, weight: .black).width(.compressed))
                 .foregroundStyle(AppPalette.primaryText)
-            Text("Your photo library looks clean. We did not find any similar photo groups to review.")
+            Text(photoEmptyMessage)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(AppPalette.mutedText)
                 .multilineTextAlignment(.center)
@@ -716,8 +716,8 @@ struct ReviewSheetView: View {
                 metric("Duplicate Groups Found", value: "\(cluster.contactsSummary.duplicateGroupCount.compactCountFormatted)")
                 metric("Contacts Reviewed", value: "\(cluster.contactsSummary.contactsReviewed.compactCountFormatted)")
                 metric("Recommended to Merge", value: "\(cluster.contactsSummary.recommendedMergeCount.compactCountFormatted)")
-                metric("Empty or Incomplete Contacts", value: "\((cluster.contactsSummary.emptyContactCount + cluster.contactsSummary.incompleteContactCount).compactCountFormatted)")
-                metric("Cleanup Actions Suggested", value: "\(cluster.contactsSummary.cleanupActionCount.compactCountFormatted)")
+                metric("Duplicate Contacts", value: "\(cluster.itemCount.compactCountFormatted)")
+                metric("Merge Actions Suggested", value: "\(cluster.contactsSummary.cleanupActionCount.compactCountFormatted)")
             }
         }
         .padding(18)
@@ -783,7 +783,7 @@ struct ReviewSheetView: View {
                 Text("Contacts Access Needed")
                     .font(.headline.weight(.black))
                     .foregroundStyle(AppPalette.primaryText)
-                Text("Memory Cleaner AI needs contacts access to scan for duplicate, incomplete, and empty contacts.")
+                Text("Memory Cleaner AI needs contacts access to find and merge duplicate contacts.")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(AppPalette.mutedText)
                     .lineSpacing(2)
@@ -858,7 +858,7 @@ struct ReviewSheetView: View {
                     .font(.caption.weight(.black))
                     .foregroundStyle(AppPalette.primaryText)
                 Spacer()
-                Text("\(selectedContactIDs.count.compactCountFormatted) Cleanup Actions")
+                Text("\(selectedContactIDs.count.compactCountFormatted) Merge Actions")
                     .font(.caption.weight(.black))
                     .foregroundStyle(AppPalette.acid)
                     .contentTransition(.numericText())
@@ -922,6 +922,9 @@ struct ReviewSheetView: View {
         if isContactsCluster { return "Contacts Cleanup" }
         if isVideoCluster { return "Large Videos" }
         if cluster.kind == .similar { return "Similar Photos" }
+        if cluster.kind == .duplicates { return "Exact Duplicates" }
+        if cluster.kind == .screenshots { return "Screenshot Pileup" }
+        if cluster.kind == .blurry { return "Blurry Photos" }
         return cluster.title
     }
 
@@ -939,7 +942,11 @@ struct ReviewSheetView: View {
 
     private var recommendedKeepCount: Int {
         let groupKeepCount = cluster.photoGroups.reduce(0) { $0 + $1.recommendedKeepCount }
-        return groupKeepCount > 0 ? groupKeepCount : cluster.tiles.filter(\.isKeeper).count
+        if groupKeepCount > 0 { return groupKeepCount }
+        if cluster.kind == .screenshots || cluster.kind == .blurry {
+            return displayTiles.filter(\.isFavorite).count
+        }
+        return cluster.tiles.filter(\.isKeeper).count
     }
 
     private var selectedStorageMB: Int {
@@ -953,7 +960,7 @@ struct ReviewSheetView: View {
     }
 
     private var hasNoRealResults: Bool {
-        (cluster.kind == .similar || cluster.kind == .duplicates) && cluster.photoGroups.isEmpty && cluster.reclaimableMB == 0
+        (cluster.kind == .similar || cluster.kind == .duplicates || cluster.kind == .screenshots || cluster.kind == .blurry) && cluster.photoGroups.isEmpty && cluster.reclaimableMB == 0
     }
 
     private var allVideos: [VideoCleanupItem] {
@@ -1005,13 +1012,81 @@ struct ReviewSheetView: View {
     private var contactsSummarySubtitle: String {
         if !viewModel.contactAccess.canRead { return viewModel.contactAccess.displayMessage }
         if cluster.contactGroups.isEmpty { return cluster.subtitle }
-        return "\(cluster.contactGroups.count) groups found. Best contact cards are protected and cleanup actions are selected."
+        return "\(cluster.contactGroups.count) duplicate groups found. Recommended main contacts are protected and merge actions are selected."
     }
 
     private var summarySubtitle: String {
         if hasNoRealResults { return cluster.subtitle }
         if cluster.photoGroups.isEmpty { return cluster.subtitle }
-        return "\(cluster.photoGroups.count) groups found. Best results are protected and lower-quality matches are selected."
+        switch cluster.kind {
+        case .duplicates:
+            return "\(cluster.photoGroups.count) exact duplicate groups found. Originals are protected and exact copies are selected."
+        case .screenshots:
+            return "\(cluster.photoGroups.count) screenshot sections found. Old captures are selected for review."
+        case .blurry:
+            return "\(cluster.photoGroups.count) blur quality sections found. Favorites stay protected."
+        default:
+            return "\(cluster.photoGroups.count) groups found. Best results are protected and lower-quality matches are selected."
+        }
+    }
+
+    private var photoGroupMetricTitle: String {
+        switch cluster.kind {
+        case .duplicates:
+            "Exact Duplicate Groups"
+        case .screenshots:
+            "Screenshot Sections"
+        case .blurry:
+            "Blur Sections"
+        default:
+            "Similar Groups Found"
+        }
+    }
+
+    private var photoReviewedMetricTitle: String {
+        switch cluster.kind {
+        case .screenshots:
+            "Screenshots Reviewed"
+        case .blurry:
+            "Blurry Photos Reviewed"
+        default:
+            "Photos Reviewed"
+        }
+    }
+
+    private var photoKeepMetricTitle: String {
+        switch cluster.kind {
+        case .screenshots, .blurry:
+            "Favorites Protected"
+        default:
+            "Recommended to Keep"
+        }
+    }
+
+    private var photoEmptyTitle: String {
+        switch cluster.kind {
+        case .duplicates:
+            "No Exact Duplicates Found"
+        case .screenshots:
+            "No Screenshot Pileup Found"
+        case .blurry:
+            "No Blurry Photos Found"
+        default:
+            "No Similar Photos Found"
+        }
+    }
+
+    private var photoEmptyMessage: String {
+        switch cluster.kind {
+        case .duplicates:
+            "We did not find any identical photo copies in your library."
+        case .screenshots:
+            "We did not find old screenshots, receipts, or confirmations to clean up."
+        case .blurry:
+            "Your photos look sharp. We did not find low-focus images to review."
+        default:
+            "We did not find any similar photo groups to review."
+        }
     }
 
     private var videoSummarySubtitle: String {
@@ -1107,7 +1182,7 @@ private struct ContactCleanupGroupView: View {
                     }
                     .buttonStyle(PremiumPressButtonStyle())
                     .disabled(contact.isKeeper || contact.isProtected)
-                    .accessibilityLabel(contact.isKeeper ? "Recommended keep contact" : "Toggle contact cleanup action")
+                    .accessibilityLabel(contact.isKeeper ? "Recommended main contact" : "Toggle duplicate contact merge action")
                 }
             }
         }
@@ -1147,7 +1222,7 @@ private struct ContactCleanupRowView: View {
                         .foregroundStyle(AppPalette.primaryText)
                         .lineLimit(1)
                     if contact.isKeeper {
-                        Text("Best Result")
+                        Text("Recommended Main Contact")
                             .font(.system(size: 10, weight: .black, design: .rounded))
                             .foregroundStyle(AppPalette.ink)
                             .padding(.horizontal, 7)
@@ -1167,12 +1242,26 @@ private struct ContactCleanupRowView: View {
                         Label(organization, systemImage: "building.2.fill")
                     }
                     if contact.phoneNumber == nil && contact.emailAddress == nil && contact.organization == nil {
-                        Label(contact.cleanupAction, systemImage: "exclamationmark.triangle.fill")
+                        Label(contact.cleanupAction, systemImage: "arrow.triangle.merge")
                     }
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(AppPalette.mutedText)
                 .lineLimit(1)
+
+                if !contact.detailFields.isEmpty {
+                    Text(contact.detailFields.prefix(4).joined(separator: " • "))
+                        .font(.caption2.weight(.black))
+                        .foregroundStyle(AppPalette.secondaryText)
+                        .lineLimit(1)
+                }
+
+                if contact.isKeeper && !contact.mergePreviewFields.isEmpty {
+                    Text("Merge preview keeps: \(contact.mergePreviewFields.prefix(3).joined(separator: " • "))")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AppPalette.acid)
+                        .lineLimit(2)
+                }
 
                 badgeRow
             }
@@ -1610,7 +1699,7 @@ private struct PhotoReviewTileView: View {
             .loadingShimmer(isActive: tile.assetIdentifier != nil && thumbnail == nil && !didFailThumbnail)
             .overlay(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(tile.isKeeper ? "Best Result" : "\(tile.qualityScore)")
+                    Text(tile.primaryBadge ?? (tile.isKeeper ? "Best Result" : "\(tile.qualityScore)"))
                         .font(.caption2.weight(.black))
                         .foregroundStyle(tile.isKeeper ? AppPalette.ink : AppPalette.primaryText)
                         .padding(.horizontal, 8)
@@ -1686,10 +1775,11 @@ private struct PhotoReviewTileView: View {
 
     private func badges(for tile: PhotoTile) -> [String] {
         var badges: [String] = []
-        if tile.isFavorite { badges.append("Favorite") }
+        if let primaryBadge = tile.primaryBadge, !tile.isKeeper { badges.append(primaryBadge) }
+        if tile.isFavorite && tile.primaryBadge != "Favorite" && tile.primaryBadge != "Favorite — Keep" { badges.append("Favorite") }
         if tile.isEdited { badges.append("Edited") }
-        if tile.isScreenshot { badges.append("Screenshot") }
-        if tile.isLowerQuality { badges.append("Lower Quality") }
+        if tile.isScreenshot && tile.primaryBadge != "Screenshot" { badges.append("Screenshot") }
+        if tile.isLowerQuality && tile.primaryBadge != "Low Focus" && tile.primaryBadge != "Blurry" && tile.primaryBadge != "Poor Sharpness" { badges.append("Lower Quality") }
         return Array(badges.prefix(2))
     }
 

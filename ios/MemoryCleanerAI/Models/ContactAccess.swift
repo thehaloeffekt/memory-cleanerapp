@@ -32,13 +32,13 @@ nonisolated enum ContactAccess: String, Sendable, Hashable {
     var displayMessage: String {
         switch self {
         case .notDetermined:
-            "Allow contacts access to scan duplicate, incomplete, and empty contact cards."
+            "Allow contacts access to find and merge duplicate contacts."
         case .limited:
             "Scanning the contacts you allowed. Full access improves cleanup results."
         case .authorized:
             "Ready to scan your full contacts list on device."
         case .denied:
-            "Open Settings to allow Memory Cleaner AI to review duplicate and incomplete contacts."
+            "Open Settings to allow Memory Cleaner AI to find duplicate contacts."
         case .restricted:
             "Contacts access is restricted on this device."
         case .unknown:
