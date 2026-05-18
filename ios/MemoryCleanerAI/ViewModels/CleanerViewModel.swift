@@ -21,6 +21,7 @@ nonisolated private struct CachedScanSummary: Codable, Sendable {
     let imageCount: Int
     let screenshotCount: Int
     let estimatedStorageInMB: Int
+    let previousReclaimableMB: Int?
     let clusters: [CachedScanClusterSummary]
 }
 
@@ -52,6 +53,7 @@ final class CleanerViewModel {
     var pulseSeed: Int = 0
     var lastScanDate: Date?
     var isUsingCachedResults: Bool = false
+    var previousReclaimableMB: Int?
 
     var clusters: [CleanerCluster] = CleanerCluster.samples
     let insights: [StorageInsight] = StorageInsight.samples
@@ -74,6 +76,12 @@ final class CleanerViewModel {
             .reduce(0) { partialResult, cluster in
                 partialResult + cluster.itemCount
             }
+    }
+
+    var currentReclaimableMB: Int {
+        clusters.reduce(0) { partialResult, cluster in
+            partialResult + cluster.reclaimableMB
+        }
     }
 
     var reviewedCount: Int {
@@ -271,8 +279,10 @@ final class CleanerViewModel {
 
         let videoCluster = VideoLibraryService.makeCluster(from: videoResult, access: access)
         let contactCluster = ContactCleanupService.makeCluster(from: contactResult, access: contactAccess)
+        let previousScanTotal = currentReclaimableMB
         snapshot = photoResult.snapshot
         clusters = photoResult.clusters.filter { $0.kind != .contacts && $0.kind != .videos } + [videoCluster, contactCluster]
+        previousReclaimableMB = previousScanTotal
         if !isAutomaticRefresh {
             reviewedClusterIDs.removeAll()
             selectedPhotoIDsByCluster.removeAll()
@@ -338,6 +348,7 @@ final class CleanerViewModel {
         selectedContactIDsByCluster.removeAll()
         selectedVideoIDsByCluster.removeAll()
         reviewPath.removeAll()
+        previousReclaimableMB = currentReclaimableMB
         clusters = CleanerCluster.samples
         cleanedMB = 0
         removedItems = 0
@@ -361,6 +372,7 @@ final class CleanerViewModel {
 
         lastScanDate = cachedSummary.savedAt
         isUsingCachedResults = true
+        previousReclaimableMB = cachedSummary.previousReclaimableMB
         snapshot = PhotoLibrarySnapshot(
             imageCount: cachedSummary.imageCount,
             screenshotCount: cachedSummary.screenshotCount,
@@ -405,6 +417,7 @@ final class CleanerViewModel {
             imageCount: snapshot.imageCount,
             screenshotCount: snapshot.screenshotCount,
             estimatedStorageInMB: snapshot.estimatedStorageInMB,
+            previousReclaimableMB: previousReclaimableMB,
             clusters: clusters.map { cluster in
                 CachedScanClusterSummary(
                     id: cluster.id,
