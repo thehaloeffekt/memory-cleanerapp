@@ -165,17 +165,11 @@ nonisolated enum PhotoLibraryService {
         }.prefix(260))
         guard !identifiers.isEmpty else { return }
 
-        let assets = PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil)
-        var preheatedAssets: [PHAsset] = []
-        preheatedAssets.reserveCapacity(identifiers.count)
-        assets.enumerateObjects { asset, _, _ in
-            preheatedAssets.append(asset)
-        }
-
-        guard !preheatedAssets.isEmpty else { return }
+        let assets = imageAssets(withLocalIdentifiers: identifiers)
+        guard !assets.isEmpty else { return }
 
         let scale = UIScreen.main.scale
-        let targetSize = CGSize(width: 122 * scale, height: 158 * scale)
+        let targetSize = CGSize(width: 286 * scale, height: 367 * scale)
         let options = PHImageRequestOptions()
         options.deliveryMode = .opportunistic
         options.resizeMode = .fast
@@ -183,11 +177,41 @@ nonisolated enum PhotoLibraryService {
         options.isSynchronous = false
 
         thumbnailCachingManager.startCachingImages(
-            for: preheatedAssets,
+            for: assets,
             targetSize: targetSize,
             contentMode: .aspectFill,
             options: options
         )
+    }
+
+    static func imageAsset(withLocalIdentifier identifier: String) -> PHAsset? {
+        PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject
+    }
+
+    static func imageAssets(withLocalIdentifiers identifiers: [String]) -> [PHAsset] {
+        guard !identifiers.isEmpty else { return [] }
+        let result = PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil)
+        var assetsByIdentifier: [String: PHAsset] = [:]
+        assetsByIdentifier.reserveCapacity(result.count)
+        result.enumerateObjects { asset, _, _ in
+            guard asset.mediaType == .image else { return }
+            assetsByIdentifier[asset.localIdentifier] = asset
+        }
+        return identifiers.compactMap { assetsByIdentifier[$0] }
+    }
+
+    static func accessiblePhotoTileIDs(from tiles: [PhotoTile]) -> Set<String> {
+        let identifiersByTileID = Dictionary(uniqueKeysWithValues: tiles.compactMap { tile -> (String, String)? in
+            guard let assetIdentifier = tile.assetIdentifier else { return nil }
+            return (tile.id, assetIdentifier)
+        })
+        guard !identifiersByTileID.isEmpty else { return [] }
+
+        let assets = imageAssets(withLocalIdentifiers: Array(identifiersByTileID.values))
+        let accessibleAssetIDs = Set(assets.map(\.localIdentifier))
+        return Set(identifiersByTileID.compactMap { tileID, assetIdentifier in
+            accessibleAssetIDs.contains(assetIdentifier) ? tileID : nil
+        })
     }
 
     private static func fetchAllImageAssets() -> [PHAsset] {

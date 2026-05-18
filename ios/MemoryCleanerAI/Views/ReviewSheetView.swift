@@ -16,6 +16,7 @@ struct ReviewSheetView: View {
     @State private var isPhotoGridPreparing: Bool = true
     @State private var isShowingVideoConfirmation: Bool = false
     @State private var isShowingSortSheet: Bool = false
+    @State private var inaccessiblePhotoSkipCount: Int = 0
     @State private var compressionLevel: VideoCompressionLevel = .balanced
     @State private var activeSortOption: ReviewSortOption
     @Environment(\.dismiss) private var dismiss
@@ -187,6 +188,19 @@ struct ReviewSheetView: View {
             }
         } message: {
             Text("Memory Cleaner AI will review \(selectedVideoIDs.count) selected videos using \(compressionLevel.rawValue). Originals are never deleted automatically, and favorites remain protected.")
+        }
+        .alert(
+            "Some Photos Were Skipped",
+            isPresented: Binding(
+                get: { inaccessiblePhotoSkipCount > 0 },
+                set: { newValue in
+                    if !newValue { inaccessiblePhotoSkipCount = 0 }
+                }
+            )
+        ) {
+            Button("OK", role: .cancel) { inaccessiblePhotoSkipCount = 0 }
+        } message: {
+            Text("\(inaccessiblePhotoSkipCount) selected items could not be accessed and were removed from this cleanup selection. Tap Clean again to continue with accessible photos only.")
         }
         .tint(AppPalette.acid)
         .sensoryFeedback(.selection, trigger: selectedTileIDs.count)
@@ -488,9 +502,7 @@ struct ReviewSheetView: View {
             }
 
             Button(role: .destructive) {
-                withAnimation(.snappy) {
-                    viewModel.completeReview(for: cluster)
-                }
+                completePhotoReviewSafely()
             } label: {
                 Label("Clean \(selectedTileIDs.count) items", systemImage: "trash.fill")
                     .font(.headline.weight(.black))
@@ -1623,6 +1635,25 @@ struct ReviewSheetView: View {
             } else {
                 selectedTileIDs.insert(tile.id)
             }
+        }
+    }
+
+    private func completePhotoReviewSafely() {
+        let selectedTiles = displayTiles.filter { selectedTileIDs.contains($0.id) }
+        let accessibleIDs = PhotoLibraryService.accessiblePhotoTileIDs(from: selectedTiles)
+        let skippedCount = selectedTiles.count - accessibleIDs.count
+
+        guard skippedCount == 0 else {
+            withAnimation(.snappy(duration: 0.18)) {
+                selectedTileIDs = selectedTileIDs.intersection(accessibleIDs)
+                viewModel.savePhotoSelection(selectedTileIDs, for: cluster.id)
+            }
+            inaccessiblePhotoSkipCount = skippedCount
+            return
+        }
+
+        withAnimation(.snappy) {
+            viewModel.completeReview(for: cluster)
         }
     }
 
@@ -2866,17 +2897,25 @@ private struct PhotoReviewTileView: View {
     @State private var thumbnail: UIImage?
     @State private var requestID: PHImageRequestID?
     @State private var didFailThumbnail: Bool = false
+    @State private var statusText: String = "Loading photo"
+    @State private var failureTitle: String = "Photo unavailable"
+    @State private var failureMessage: String = "Tap to retry"
+    @State private var isPermissionFailure: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ZStack(alignment: .topTrailing) {
                 Button {
-                    onPreview()
+                    if didFailThumbnail {
+                        reloadThumbnail()
+                    } else {
+                        onPreview()
+                    }
                 } label: {
                     imageCard
                 }
                 .buttonStyle(PremiumPressButtonStyle())
-                .accessibilityLabel("Preview photo before cleanup")
+                .accessibilityLabel(didFailThumbnail ? "Retry loading photo" : "Preview photo before cleanup")
 
                 if !tile.isKeeper {
                     Button {
@@ -2885,7 +2924,7 @@ private struct PhotoReviewTileView: View {
                         selectionControl
                     }
                     .buttonStyle(PremiumPressButtonStyle())
-                    .disabled(onToggleSelection == nil || tile.isFavorite)
+                    .disabled(onToggleSelection == nil || tile.isFavorite || didFailThumbnail)
                     .padding(10)
                     .accessibilityLabel(isSelected ? "Deselect photo for deletion" : "Select photo for deletion")
                 }
@@ -2894,14 +2933,13 @@ private struct PhotoReviewTileView: View {
             metadataBlock
         }
         .scaleEffect(isSelected ? 1.01 : 1)
+        .opacity(didFailThumbnail && !isPermissionFailure ? 0.92 : 1)
         .animation(.snappy(duration: 0.18), value: isSelected)
         .animation(.snappy(duration: 0.22), value: thumbnail)
         .onAppear(perform: loadThumbnail)
         .onDisappear(perform: cancelThumbnailRequest)
         .onChange(of: tile.assetIdentifier) { _, _ in
-            cancelThumbnailRequest()
-            thumbnail = nil
-            didFailThumbnail = false
+            resetLoadingState()
             loadThumbnail()
         }
     }
@@ -2925,7 +2963,7 @@ private struct PhotoReviewTileView: View {
                 }
             }
             .clipShape(.rect(cornerRadius: 26, style: .continuous))
-            .loadingShimmer(isActive: tile.assetIdentifier != nil && thumbnail == nil && !didFailThumbnail)
+            .loadingShimmer(isActive: thumbnail == nil && !didFailThumbnail)
             .overlay(alignment: .topLeading) {
                 if tile.isKeeper {
                     bestResultBadge
@@ -3031,7 +3069,7 @@ private struct PhotoReviewTileView: View {
                 Image(systemName: "photo")
                     .font(.system(size: 28, weight: .black))
                     .foregroundStyle(AppPalette.acid.opacity(0.80))
-                Text("Loading photo")
+                Text(statusText)
                     .font(.system(size: 10, weight: .black, design: .rounded))
                     .foregroundStyle(AppPalette.secondaryText)
             }
@@ -3047,13 +3085,13 @@ private struct PhotoReviewTileView: View {
                 endPoint: .bottomTrailing
             )
             VStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
+                Image(systemName: isPermissionFailure ? "exclamationmark.lock.fill" : "icloud.and.arrow.down")
                     .font(.system(size: 28, weight: .black))
                     .foregroundStyle(AppPalette.acid)
-                Text("Photo unavailable")
+                Text(failureTitle)
                     .font(.system(size: 10, weight: .black, design: .rounded))
                     .foregroundStyle(AppPalette.primaryText)
-                Text("Tap to reload")
+                Text(failureMessage)
                     .font(.system(size: 9, weight: .semibold, design: .rounded))
                     .foregroundStyle(AppPalette.secondaryText)
             }
@@ -3063,44 +3101,105 @@ private struct PhotoReviewTileView: View {
         }
     }
 
+    private var stableAssetIdentifier: String? {
+        tile.assetIdentifier ?? (tile.id.contains("/") ? tile.id : nil)
+    }
+
+    private func reloadThumbnail() {
+        resetLoadingState()
+        statusText = "Reloading photo…"
+        loadThumbnail()
+    }
+
+    private func resetLoadingState() {
+        cancelThumbnailRequest()
+        thumbnail = nil
+        didFailThumbnail = false
+        statusText = "Loading photo"
+        failureTitle = "Photo unavailable"
+        failureMessage = "Tap to retry"
+        isPermissionFailure = false
+    }
+
     private func loadThumbnail() {
         guard thumbnail == nil, requestID == nil else { return }
-
-        guard let assetIdentifier = tile.assetIdentifier else {
-            didFailThumbnail = true
+        guard let assetIdentifier = stableAssetIdentifier else {
+            showUnavailable(title: "Photo unavailable", message: "Stable asset ID missing. Tap to retry.", permissionRelated: false)
             return
         }
 
-        let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [assetIdentifier], options: nil)
-        guard let asset = fetchResult.firstObject else {
-            didFailThumbnail = true
+        let access = PhotoLibraryService.currentAccess()
+        guard access.canRead else {
+            showUnavailable(title: "Photo Access Needed", message: "Update photo access to view this item.", permissionRelated: true)
             return
         }
 
+        guard let asset = PhotoLibraryService.imageAsset(withLocalIdentifier: assetIdentifier) else {
+            let title = access == .limited ? "Photo access limited" : "Photo unavailable"
+            let message = access == .limited ? "Update photo access to view this item." : "Tap to retry"
+            showUnavailable(title: title, message: message, permissionRelated: access == .limited)
+            return
+        }
+
+        requestThumbnail(for: asset, attempt: 0)
+    }
+
+    private func requestThumbnail(for asset: PHAsset, attempt: Int) {
         let options = PHImageRequestOptions()
-        options.deliveryMode = .opportunistic
-        options.resizeMode = .fast
+        options.deliveryMode = attempt >= 2 ? .highQualityFormat : .opportunistic
+        options.resizeMode = attempt >= 2 ? .exact : .fast
         options.isNetworkAccessAllowed = true
         options.isSynchronous = false
 
         let scale = UIScreen.main.scale
-        let targetSize = CGSize(width: 380 * scale, height: 488 * scale)
+        let widths: [CGFloat] = [380, 260, 156]
+        let heights: [CGFloat] = [488, 334, 200]
+        let boundedAttempt = min(attempt, widths.count - 1)
+        let targetSize = CGSize(width: widths[boundedAttempt] * scale, height: heights[boundedAttempt] * scale)
+        statusText = attempt == 0 ? statusText : "Reloading photo…"
 
         requestID = PhotoLibraryService.thumbnailCachingManager.requestImage(
             for: asset,
             targetSize: targetSize,
             contentMode: .aspectFill,
             options: options
-        ) { image, _ in
+        ) { image, info in
+            let cancelled = (info?[PHImageCancelledKey] as? Bool) == true
+            let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) == true
+            let inCloud = (info?[PHImageResultIsInCloudKey] as? Bool) == true
+            let error = info?[PHImageErrorKey] as? Error
+
             Task { @MainActor in
+                guard !cancelled else { return }
+                if inCloud && image == nil {
+                    statusText = "Loading from iCloud…"
+                }
                 if let image {
                     thumbnail = image
                     didFailThumbnail = false
+                    if !degraded { requestID = nil }
+                    return
+                }
+                guard !degraded, thumbnail == nil else { return }
+                requestID = nil
+                if attempt < 2 {
+                    requestThumbnail(for: asset, attempt: attempt + 1)
+                } else if inCloud {
+                    showUnavailable(title: "Photo stored in iCloud", message: "Tap to download/retry.", permissionRelated: false)
                 } else {
-                    didFailThumbnail = true
+                    let message = error == nil ? "Tap to retry" : "Could not load. Tap to retry."
+                    showUnavailable(title: "Photo unavailable", message: message, permissionRelated: false)
                 }
             }
         }
+    }
+
+    private func showUnavailable(title: String, message: String, permissionRelated: Bool) {
+        failureTitle = title
+        failureMessage = message
+        isPermissionFailure = permissionRelated
+        didFailThumbnail = true
+        requestID = nil
     }
 
     private func cancelThumbnailRequest() {
@@ -3121,6 +3220,10 @@ private struct PhotoPreviewSheetView: View {
     @State private var requestID: PHImageRequestID?
     @State private var didFail: Bool = false
     @State private var dateText: String = "Not available"
+    @State private var loadingText: String = "Loading full photo"
+    @State private var failureTitle: String = "Photo unavailable"
+    @State private var failureMessage: String = "Tap to retry"
+    @State private var isPermissionFailure: Bool = false
 
     var body: some View {
         ZStack {
@@ -3174,6 +3277,8 @@ private struct PhotoPreviewSheetView: View {
                                     .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(isSelected ? AppPalette.primaryText.opacity(0.20) : AppPalette.border.opacity(0.70), lineWidth: 1) }
                             }
                             .buttonStyle(PremiumPressButtonStyle())
+                            .disabled(didFail)
+                            .opacity(didFail ? 0.48 : 1)
                         }
                     }
                     .padding(18)
@@ -3198,25 +3303,34 @@ private struct PhotoPreviewSheetView: View {
                         .allowsHitTesting(false)
                 } else if didFail {
                     VStack(spacing: 12) {
-                        Image(systemName: "exclamationmark.triangle.fill")
+                        Image(systemName: isPermissionFailure ? "exclamationmark.lock.fill" : "icloud.and.arrow.down")
                             .font(.system(size: 42, weight: .black))
                             .foregroundStyle(AppPalette.acid)
-                        Text("Photo unavailable")
+                        Text(failureTitle)
                             .font(.headline.weight(.black))
                             .foregroundStyle(AppPalette.primaryText)
-                        Button("Tap to reload") {
-                            didFail = false
-                            loadImage()
+                        Text(failureMessage)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppPalette.secondaryText)
+                            .multilineTextAlignment(.center)
+                        Button(isPermissionFailure ? "Update Photo Access" : "Tap to reload") {
+                            if isPermissionFailure {
+                                openPhotoSettings()
+                            } else {
+                                reloadImage()
+                            }
                         }
                         .font(.headline.weight(.black))
                         .foregroundStyle(AppPalette.acid)
+                        .frame(minHeight: 44)
                     }
+                    .padding(18)
                 } else {
                     VStack(spacing: 12) {
                         Image(systemName: "photo")
                             .font(.system(size: 42, weight: .black))
                             .foregroundStyle(AppPalette.acid)
-                        Text("Loading photo")
+                        Text(loadingText)
                             .font(.headline.weight(.black))
                             .foregroundStyle(AppPalette.primaryText)
                     }
@@ -3240,41 +3354,104 @@ private struct PhotoPreviewSheetView: View {
         }
     }
 
+    private var stableAssetIdentifier: String? {
+        tile.assetIdentifier ?? (tile.id.contains("/") ? tile.id : nil)
+    }
+
+    private func reloadImage() {
+        cancelRequest()
+        image = nil
+        didFail = false
+        loadingText = "Reloading photo…"
+        failureTitle = "Photo unavailable"
+        failureMessage = "Tap to retry"
+        isPermissionFailure = false
+        loadImage()
+    }
+
     private func loadImage() {
-        guard requestID == nil, let assetIdentifier = tile.assetIdentifier else {
-            if tile.assetIdentifier == nil { didFail = true }
+        guard requestID == nil else { return }
+        guard let assetIdentifier = stableAssetIdentifier else {
+            showFailure(title: "Photo unavailable", message: "Stable asset ID missing. Tap to retry.", permissionRelated: false)
             return
         }
-        let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [assetIdentifier], options: nil)
-        guard let asset = fetchResult.firstObject else {
-            didFail = true
+
+        let access = PhotoLibraryService.currentAccess()
+        guard access.canRead else {
+            showFailure(title: "Photo Access Needed", message: "Update photo access to view this item.", permissionRelated: true)
             return
         }
+
+        guard let asset = PhotoLibraryService.imageAsset(withLocalIdentifier: assetIdentifier) else {
+            let title = access == .limited ? "Photo access limited" : "Photo unavailable"
+            let message = access == .limited ? "Update photo access to view this item." : "Tap to retry"
+            showFailure(title: title, message: message, permissionRelated: access == .limited)
+            return
+        }
+
         if let creationDate = asset.creationDate {
             dateText = creationDate.formatted(.dateTime.month(.abbreviated).day().year().hour().minute())
         }
+        requestPreviewImage(for: asset, attempt: 0)
+    }
+
+    private func requestPreviewImage(for asset: PHAsset, attempt: Int) {
         let options = PHImageRequestOptions()
-        options.deliveryMode = .highQualityFormat
-        options.resizeMode = .none
+        options.deliveryMode = attempt == 0 ? .highQualityFormat : .opportunistic
+        options.resizeMode = attempt == 0 ? .exact : .fast
         options.isNetworkAccessAllowed = true
         options.isSynchronous = false
         let scale = UIScreen.main.scale
-        let targetSize = CGSize(width: 900 * scale, height: 1200 * scale)
+        let targetSizes = [
+            CGSize(width: 900 * scale, height: 1200 * scale),
+            CGSize(width: 520 * scale, height: 700 * scale),
+            CGSize(width: 260 * scale, height: 350 * scale)
+        ]
+        let targetSize = targetSizes[min(attempt, targetSizes.count - 1)]
+        loadingText = attempt == 0 ? loadingText : "Loading thumbnail fallback…"
+
         requestID = PHImageManager.default().requestImage(for: asset, targetSize: targetSize, contentMode: .aspectFit, options: options) { result, info in
             let cancelled = (info?[PHImageCancelledKey] as? Bool) == true
             let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) == true
+            let inCloud = (info?[PHImageResultIsInCloudKey] as? Bool) == true
+            let error = info?[PHImageErrorKey] as? Error
+
             Task { @MainActor in
                 guard !cancelled else { return }
+                if inCloud && result == nil {
+                    loadingText = "Loading from iCloud…"
+                }
                 if let result {
                     image = result
                     didFail = false
                     if !degraded { requestID = nil }
-                } else if !degraded {
-                    didFail = true
-                    requestID = nil
+                    return
+                }
+                guard !degraded, image == nil else { return }
+                requestID = nil
+                if attempt < 2 {
+                    requestPreviewImage(for: asset, attempt: attempt + 1)
+                } else if inCloud {
+                    showFailure(title: "Photo stored in iCloud", message: "Tap to download/retry.", permissionRelated: false)
+                } else {
+                    let message = error == nil ? "Tap to retry" : "Could not load. Tap to retry."
+                    showFailure(title: "Photo unavailable", message: message, permissionRelated: false)
                 }
             }
         }
+    }
+
+    private func showFailure(title: String, message: String, permissionRelated: Bool) {
+        failureTitle = title
+        failureMessage = message
+        isPermissionFailure = permissionRelated
+        didFail = true
+        requestID = nil
+    }
+
+    private func openPhotoSettings() {
+        guard let settingsURL = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(settingsURL)
     }
 
     private func cancelRequest() {
