@@ -6,7 +6,11 @@ struct HeaderBarView: View {
     var body: some View {
         HStack(spacing: 14) {
             HStack(spacing: 12) {
-                logoMark
+                AppLogoHomeButton {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        viewModel.goToCleanHome()
+                    }
+                }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Memory Cleaner AI")
@@ -52,46 +56,5 @@ struct HeaderBarView: View {
         .padding(.horizontal, UIDevice.current.userInterfaceIdiom == .pad ? 28 : 20)
         .padding(.top, 12)
         .padding(.bottom, 10)
-    }
-
-    private var logoMark: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [AppPalette.elevatedBase.opacity(0.94), AppPalette.cardBase.opacity(0.78), AppPalette.acid.opacity(0.12)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .background(.ultraThinMaterial, in: .rect(cornerRadius: 16, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(AppPalette.brightStroke, lineWidth: 1)
-                }
-                .shadow(color: AppPalette.acid.opacity(0.20), radius: 16, y: 8)
-
-            VStack(spacing: 1) {
-                HStack(spacing: 2) {
-                    Text("A")
-                    Text("I")
-                }
-                .font(.system(size: 13, weight: .black, design: .rounded))
-                .foregroundStyle(AppPalette.primaryText)
-
-                HStack(spacing: 2) {
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(AppPalette.primaryText)
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(AppPalette.graphite)
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(AppPalette.acid)
-                }
-                .frame(width: 25, height: 10)
-            }
-            .shadow(color: AppPalette.acid.opacity(0.55), radius: 9)
-        }
-        .frame(width: 44, height: 44)
-        .accessibilityHidden(true)
     }
 }

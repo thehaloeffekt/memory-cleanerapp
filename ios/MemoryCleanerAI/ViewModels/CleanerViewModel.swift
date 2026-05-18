@@ -119,6 +119,13 @@ final class CleanerViewModel {
         selectedTab = tab
     }
 
+    func goToCleanHome() {
+        reviewPath.removeAll()
+        selectedCluster = nil
+        selectedTab = .clean
+        pulseSeed += 1
+    }
+
     func refreshAccess() {
         access = PhotoLibraryService.currentAccess()
         contactAccess = ContactCleanupService.currentAccess()

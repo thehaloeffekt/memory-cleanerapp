@@ -87,35 +87,22 @@ struct StartupSplashView: View {
     }
 
     private var logoMark: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 34, style: .continuous)
-                .fill(AppPalette.actionGradient)
-                .frame(width: 104, height: 104)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 34, style: .continuous)
-                        .stroke(AppPalette.primaryText.opacity(0.32), lineWidth: 1.2)
-                }
-
-            VStack(spacing: 4) {
-                HStack(spacing: 5) {
-                    Text("A")
-                    Text("I")
-                }
-                .font(.system(size: 28, weight: .black, design: .rounded))
-                .foregroundStyle(AppPalette.ink)
-
-                HStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(AppPalette.ink)
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(AppPalette.deepBackground)
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(AppPalette.primaryText)
-                }
-                .frame(width: 48, height: 15)
+        Color.clear
+            .frame(width: 104, height: 104)
+            .background(AppPalette.actionGradient, in: .rect(cornerRadius: 34, style: .continuous))
+            .overlay {
+                Image("MemoryCleanerLogo")
+                    .resizable()
+                    .scaledToFit()
+                    .padding(10)
+                    .allowsHitTesting(false)
             }
-        }
-        .accessibilityLabel("Memory Cleaner AI")
+            .clipShape(.rect(cornerRadius: 34, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 34, style: .continuous)
+                    .stroke(AppPalette.primaryText.opacity(0.32), lineWidth: 1.2)
+            }
+            .accessibilityLabel("Memory Cleaner AI logo")
     }
 
     private func rotateMessages() async {

@@ -220,7 +220,7 @@ struct ReviewSheetView: View {
     }
 
     private var fullScreenHeader: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 10) {
             Button {
                 viewModel.selectedCluster = nil
                 dismiss()
@@ -233,6 +233,12 @@ struct ReviewSheetView: View {
             }
             .buttonStyle(PremiumPressButtonStyle())
             .accessibilityLabel("Back to Review Queue")
+
+            AppLogoHomeButton(action: {
+                withAnimation(.snappy(duration: 0.22)) {
+                    viewModel.goToCleanHome()
+                }
+            }, size: 42, cornerRadius: 15)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(navigationTitle)
