@@ -54,7 +54,7 @@ nonisolated enum ReviewSortOption: String, CaseIterable, Identifiable, Sendable 
                 .sourceAccount,
                 .selectedFirst
             ]
-        case .videos:
+        case .videos, .compressedVideos:
             return [
                 .appRecommendations,
                 .dateNewest,
@@ -147,7 +147,7 @@ nonisolated enum ReviewSortOption: String, CaseIterable, Identifiable, Sendable 
         case .location:
             return "Location"
         case .selectedFirst:
-            if kind == .videos { return "Selected for Cleanup First" }
+            if kind == .videos || kind == .compressedVideos { return "Selected for Cleanup First" }
             if kind == .contacts { return "Selected for Merge First" }
             return "Selected for Deletion First"
         case .keepRecommendationsFirst:
@@ -281,6 +281,7 @@ nonisolated enum ReviewSortOption: String, CaseIterable, Identifiable, Sendable 
         case .appRecommendations:
             if kind == .contacts { return "Shows the strongest duplicate merge candidates first." }
             if kind == .videos { return "Prioritizes videos with the best cleanup or compression opportunity." }
+            if kind == .compressedVideos { return "Prioritizes videos compressed by Memory Cleaner AI for follow-up review." }
             return "Prioritizes the items Memory Cleaner AI recommends reviewing first."
         case .dateNewest:
             return "Uses recorded or captured date when available, newest first."

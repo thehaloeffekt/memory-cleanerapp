@@ -17,7 +17,7 @@ struct ReviewQueueView: View {
                         .contentReveal(delay: 0.02)
 
                     LazyVStack(spacing: 14) {
-                        ForEach(Array(viewModel.clusters.enumerated()), id: \.element.id) { index, cluster in
+                        ForEach(Array(viewModel.reviewClusters.enumerated()), id: \.element.id) { index, cluster in
                             ReviewCategoryCard(
                                 cluster: cluster,
                                 isReviewed: viewModel.reviewedClusterIDs.contains(cluster.id),
@@ -82,7 +82,7 @@ struct ReviewQueueView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 VStack(spacing: 5) {
-                    Text("\(viewModel.reviewedCount)/\(max(viewModel.clusters.count, 1))")
+                    Text("\(viewModel.reviewedCount)/\(max(viewModel.reviewClusters.count, 1))")
                         .font(.system(size: 20, weight: .black, design: .rounded).width(.condensed))
                         .foregroundStyle(AppPalette.ink)
                         .padding(.horizontal, 16)
@@ -99,7 +99,7 @@ struct ReviewQueueView: View {
                 .accessibilityElement(children: .combine)
             }
 
-            ProgressView(value: Double(viewModel.reviewedCount), total: Double(max(viewModel.clusters.count, 1)))
+            ProgressView(value: Double(viewModel.reviewedCount), total: Double(max(viewModel.reviewClusters.count, 1)))
                 .tint(AppPalette.acid)
                 .scaleEffect(x: 1, y: 1.22, anchor: .center)
                 .shadow(color: AppPalette.acid.opacity(0.28), radius: 10)
@@ -161,7 +161,7 @@ struct ReviewQueueView: View {
     }
 
     private var bestNextCluster: CleanerCluster? {
-        viewModel.clusters
+        viewModel.reviewClusters
             .filter { !viewModel.reviewedClusterIDs.contains($0.id) }
             .filter { $0.itemCount > 0 || $0.reclaimableMB > 0 || !$0.contactGroups.isEmpty || !$0.videoGroups.isEmpty || !$0.photoGroups.isEmpty }
             .sorted { lhs, rhs in
@@ -178,7 +178,7 @@ struct ReviewQueueView: View {
         let confidenceWeight = cluster.confidence * 900.0
         let itemWeight = Double(cluster.itemCount) * (cluster.kind == .contacts ? 1.6 : 0.55)
         let safetyBoost: Double = cluster.kind == .duplicates ? 850.0 : 0.0
-        let videoBoost: Double = cluster.kind == .videos && cluster.reclaimableMB > 1000 ? 700.0 : 0.0
+        let videoBoost: Double = (cluster.kind == .videos || cluster.kind == .compressedVideos) && cluster.reclaimableMB > 1000 ? 700.0 : 0.0
         return storageWeight + confidenceWeight + itemWeight + safetyBoost + videoBoost
     }
 
@@ -330,7 +330,7 @@ private struct ReviewCategoryCard: View {
                         SymbolPreviewTile(symbolName: index == 0 ? "person.2.fill" : "person.crop.circle.fill", size: previewTileSize)
                     }
                 }
-            case .videos:
+            case .videos, .compressedVideos:
                 ForEach(videoPreviewItems.prefix(previewLimit), id: \.id) { video in
                     AssetPreviewTile(
                         assetIdentifier: video.assetIdentifier,
@@ -427,6 +427,8 @@ private struct ReviewCategoryCard: View {
             "Blurry Photos"
         case .videos:
             "Large Videos"
+        case .compressedVideos:
+            "Compressed by App"
         case .contacts:
             "Duplicate Contacts"
         }
@@ -444,6 +446,8 @@ private struct ReviewCategoryCard: View {
             "Low-focus photos likely safe to review"
         case .videos:
             "Biggest storage savings opportunity"
+        case .compressedVideos:
+            "Review videos compressed by Memory Cleaner AI"
         case .contacts:
             "Merge duplicates without losing info"
         }
@@ -461,6 +465,8 @@ private struct ReviewCategoryCard: View {
             "camera.filters"
         case .videos:
             "play.rectangle.fill"
+        case .compressedVideos:
+            "arrow.down.forward.video.fill"
         case .contacts:
             "person.2.fill"
         }
@@ -501,6 +507,13 @@ private struct ReviewCategoryCard: View {
                 videoReductionText,
                 highSavingsLabel
             ].filter { !$0.isEmpty }
+        case .compressedVideos:
+            return [
+                "\(videoCount.compactCountFormatted) compressed",
+                "\(cluster.videoSummary.estimatedStorageAfterCompressionMB.storageFormatted) stored",
+                "\(cluster.videoSummary.estimatedSavingsMB.storageFormatted) saved",
+                "Manage Copies"
+            ]
         case .contacts:
             return [
                 "\(contactGroupCount.compactCountFormatted) groups",

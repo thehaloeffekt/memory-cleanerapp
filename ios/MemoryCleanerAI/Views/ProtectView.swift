@@ -20,6 +20,8 @@ struct ProtectView: View {
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
                 memoryRules
+                deletionSafetyCard
+                compressionSafetyCard
                 promiseCard
             }
             .padding(.horizontal, horizontalPadding)
@@ -216,12 +218,50 @@ struct ProtectView: View {
         .memoryCard(cornerRadius: 30)
     }
 
+    private var deletionSafetyCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Deletion Safety", systemImage: "trash.fill")
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.primaryText)
+            Text("Photos and videos deleted through Memory Cleaner AI are sent to Apple Photos Recently Deleted when supported. You can recover them there for a limited time before permanent deletion.")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(AppPalette.mutedText)
+                .lineSpacing(2)
+            Text("Storage may not fully update until Apple Photos refreshes or Recently Deleted is emptied.")
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+                .lineSpacing(2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .memoryCard(cornerRadius: 28)
+    }
+
+    private var compressionSafetyCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Compression Safety", systemImage: "arrow.down.forward.video.fill")
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.primaryText)
+            Text("Compressed videos are smaller copies. If you delete the original, the original quality cannot be restored unless the original is still available in Recently Deleted, iCloud, or another backup.")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(AppPalette.mutedText)
+                .lineSpacing(2)
+            Text("Memory Cleaner AI never deletes originals automatically after compression.")
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+                .lineSpacing(2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .memoryCard(cornerRadius: 28)
+    }
+
     private var promiseCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Founder-grade trust layer", systemImage: "lock.rotation")
                 .font(.headline.weight(.black))
                 .foregroundStyle(AppPalette.primaryText)
-            Text("This first version presents a realistic on-device cleanup workflow. A production release can connect these queues to full Photos deletion APIs, subscription limits, and deeper visual similarity scoring.")
+            Text("This version keeps cleanup decisions user-controlled with clear warnings before deletion, safe video compression choices, and follow-up review for videos compressed by the app.")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(AppPalette.mutedText)
                 .lineSpacing(2)

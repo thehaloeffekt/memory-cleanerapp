@@ -179,13 +179,13 @@ struct DashboardView: View {
                 HStack(spacing: 12) {
                     statPill("Detected", value: viewModel.totalIssueCount.compactCountFormatted, icon: "scope")
                     statPill("Can free", value: viewModel.totalReclaimableMB.storageFormatted, icon: "externaldrive.fill.badge.minus")
-                    statPill("Reviewed", value: "\(viewModel.reviewedCount)/\(viewModel.clusters.count)", icon: "checkmark.circle.fill")
+                    statPill("Reviewed", value: "\(viewModel.reviewedCount)/\(viewModel.reviewClusters.count)", icon: "checkmark.circle.fill")
                 }
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 12)], spacing: 12) {
                     statPill("Detected", value: viewModel.totalIssueCount.compactCountFormatted, icon: "scope")
                     statPill("Can free", value: viewModel.totalReclaimableMB.storageFormatted, icon: "externaldrive.fill.badge.minus")
-                    statPill("Reviewed", value: "\(viewModel.reviewedCount)/\(viewModel.clusters.count)", icon: "checkmark.circle.fill")
+                    statPill("Reviewed", value: "\(viewModel.reviewedCount)/\(viewModel.reviewClusters.count)", icon: "checkmark.circle.fill")
                 }
             }
             .transition(.opacity.combined(with: .scale(scale: 0.98)))
@@ -268,13 +268,13 @@ struct DashboardView: View {
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
-                    compactMetricPill(title: "Categories", value: "\(viewModel.reviewedCount)/\(max(viewModel.clusters.count, 1))")
+                    compactMetricPill(title: "Categories", value: "\(viewModel.reviewedCount)/\(max(viewModel.reviewClusters.count, 1))")
                     compactMetricPill(title: "Waiting", value: viewModel.totalIssueCount.compactCountFormatted)
                     compactMetricPill(title: "Reviewed", value: reviewedItemsCount.compactCountFormatted)
                 }
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 10)], spacing: 10) {
-                    compactMetricPill(title: "Categories", value: "\(viewModel.reviewedCount)/\(max(viewModel.clusters.count, 1))")
+                    compactMetricPill(title: "Categories", value: "\(viewModel.reviewedCount)/\(max(viewModel.reviewClusters.count, 1))")
                     compactMetricPill(title: "Waiting", value: viewModel.totalIssueCount.compactCountFormatted)
                     compactMetricPill(title: "Reviewed", value: reviewedItemsCount.compactCountFormatted)
                 }
@@ -490,7 +490,7 @@ struct DashboardView: View {
     }
 
     private var recommendedCluster: CleanerCluster? {
-        viewModel.clusters
+        viewModel.reviewClusters
             .filter { !viewModel.reviewedClusterIDs.contains($0.id) }
             .filter { $0.itemCount > 0 || $0.reclaimableMB > 0 || $0.kind == .contacts }
             .max { lhs, rhs in
@@ -517,6 +517,8 @@ struct DashboardView: View {
             return "Review Blurry Photos first — low-quality shots are queued for manual approval."
         case .videos:
             return "Review Large Videos first — this is the biggest storage win available now."
+        case .compressedVideos:
+            return "Review Compressed by App — compare compressed copies and original video status."
         case .contacts:
             return "Review Duplicate Contacts — no storage impact, but it can organize your phone quickly."
         }
@@ -560,7 +562,7 @@ struct DashboardView: View {
     }
 
     private var reviewProgressSummary: String {
-        let totalCategories = max(viewModel.clusters.count, 1)
+        let totalCategories = max(viewModel.reviewClusters.count, 1)
         if viewModel.reviewedCount >= totalCategories {
             return "All review categories are complete. Scan again anytime for fresh recommendations."
         }
@@ -569,7 +571,7 @@ struct DashboardView: View {
     }
 
     private var reviewedItemsCount: Int {
-        viewModel.clusters
+        viewModel.reviewClusters
             .filter { viewModel.reviewedClusterIDs.contains($0.id) }
             .reduce(0) { partialResult, cluster in
                 partialResult + cluster.itemCount
@@ -723,6 +725,8 @@ struct DashboardView: View {
             safetyBoost = 1_400
         case .videos:
             safetyBoost = 1_200
+        case .compressedVideos:
+            safetyBoost = cluster.itemCount > 0 ? 900 : 0
         case .similar:
             safetyBoost = 1_000
         case .screenshots:

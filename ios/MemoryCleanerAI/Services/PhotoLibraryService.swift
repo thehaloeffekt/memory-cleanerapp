@@ -805,7 +805,7 @@ nonisolated enum PhotoLibraryService {
             )
         case .blurry:
             fetchAssetIdentifiers(mediaType: .image, limit: limit, offset: 10)
-        case .videos:
+        case .videos, .compressedVideos:
             fetchAssetIdentifiers(mediaType: .video, limit: limit, offset: 0)
         case .contacts:
             []

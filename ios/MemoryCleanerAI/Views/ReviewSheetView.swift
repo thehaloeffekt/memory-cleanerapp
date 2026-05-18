@@ -14,8 +14,11 @@ struct ReviewSheetView: View {
     @State private var activeContactMergePreview: ContactMergePreview?
     @State private var activeBulkContactMergePreview: ContactBulkMergePreview?
     @State private var isPhotoGridPreparing: Bool = true
-    @State private var isShowingVideoConfirmation: Bool = false
+    @State private var isShowingVideoCompressionPreview: Bool = false
     @State private var isShowingSortSheet: Bool = false
+    @State private var isShowingRecentlyDeletedGuide: Bool = false
+    @State private var pendingDeleteRequest: MediaDeletionRequest?
+    @State private var cleanupCompletionNotice: MediaCleanupCompletionNotice?
     @State private var inaccessiblePhotoSkipCount: Int = 0
     @State private var compressionLevel: VideoCompressionLevel = .balanced
     @State private var activeSortOption: ReviewSortOption
@@ -33,7 +36,7 @@ struct ReviewSheetView: View {
         _selectedTileIDs = State(initialValue: viewModel.photoSelection(for: cluster.id, defaultIDs: defaultTileIDs))
         _selectedContactIDs = State(initialValue: viewModel.contactSelection(for: cluster.id, defaultIDs: defaultContactIDs))
         _selectedVideoIDs = State(initialValue: viewModel.videoSelection(for: cluster.id, defaultIDs: defaultVideoIDs))
-        _isPhotoGridPreparing = State(initialValue: cluster.kind != .contacts && cluster.kind != .videos && tiles.contains { $0.assetIdentifier != nil })
+        _isPhotoGridPreparing = State(initialValue: cluster.kind != .contacts && cluster.kind != .videos && cluster.kind != .compressedVideos && tiles.contains { $0.assetIdentifier != nil })
         _activeSortOption = State(initialValue: Self.persistedSortOption(for: cluster.kind))
     }
 
@@ -64,24 +67,38 @@ struct ReviewSheetView: View {
 
                         contactsSafetyCard
                     } else if isVideoCluster {
-                        if viewModel.access == .limited {
-                            videoLimitedPermissionCard
-                                .contentReveal(delay: 0.02)
-                        }
+                        if isCompressedVideoCluster {
+                            compressedVideoSummaryCard
 
-                        videoSummaryCard
-                        compressionLevelSelector
+                            if viewModel.compressedVideoRecords.isEmpty {
+                                compressedVideoEmptyState
+                                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                            } else {
+                                compressedVideoManagementList
+                            }
 
-                        if !viewModel.access.canRead {
-                            EmptyView()
-                        } else if cluster.videoGroups.isEmpty {
-                            videoEmptyState
-                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                            compressedVideoSafetyCard
                         } else {
-                            videoGroupedResults
-                        }
+                            if viewModel.access == .limited {
+                                videoLimitedPermissionCard
+                                    .contentReveal(delay: 0.02)
+                            }
 
-                        videoSafetyCard
+                            videoSummaryCard
+                            compressionLevelSelector
+                            videoCompressionEducationCard
+
+                            if !viewModel.access.canRead {
+                                EmptyView()
+                            } else if cluster.videoGroups.isEmpty {
+                                videoEmptyState
+                                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                            } else {
+                                videoGroupedResults
+                            }
+
+                            videoSafetyCard
+                        }
                     } else {
                         if viewModel.access == .limited {
                             limitedPermissionCard
@@ -115,6 +132,8 @@ struct ReviewSheetView: View {
         .safeAreaInset(edge: .bottom) {
                 if isContactsCluster {
                     contactsActionBar
+                } else if isCompressedVideoCluster {
+                    compressedVideoActionBar
                 } else if isVideoCluster {
                     videoActionBar
                 } else {
@@ -179,15 +198,44 @@ struct ReviewSheetView: View {
                 .presentationDetents([.large])
                 .presentationContentInteraction(.scrolls)
             }
-        .alert("Review & Compress", isPresented: $isShowingVideoConfirmation) {
-            Button("Cancel", role: .cancel) { }
-            Button("Confirm Compression") {
-                withAnimation(.snappy) {
-                    viewModel.completeReview(for: cluster)
+        .sheet(isPresented: $isShowingVideoCompressionPreview) {
+            VideoCompressionPreviewSheet(
+                videos: selectedVideos,
+                compressionLevel: compressionLevel,
+                compressedSizeProvider: compressedSizeMB(for:),
+                onKeepBoth: {
+                    completeVideoCompression(moveOriginalToRecentlyDeleted: false)
+                },
+                onReplaceOriginal: {
+                    completeVideoCompression(moveOriginalToRecentlyDeleted: true)
                 }
-            }
-        } message: {
-            Text("Memory Cleaner AI will review \(selectedVideoIDs.count) selected videos using \(compressionLevel.rawValue). Originals are never deleted automatically, and favorites remain protected.")
+            )
+            .presentationDetents([.large])
+            .presentationContentInteraction(.scrolls)
+        }
+        .sheet(item: $pendingDeleteRequest) { request in
+            MediaDeletionConfirmationSheet(
+                request: request,
+                onCancel: { pendingDeleteRequest = nil },
+                onConfirm: { confirmDeletionRequest(request) },
+                onOpenPhotos: openPhotosApp
+            )
+            .presentationDetents([.large])
+            .presentationContentInteraction(.scrolls)
+        }
+        .sheet(item: $cleanupCompletionNotice) { notice in
+            MediaCleanupCompletionSheet(
+                notice: notice,
+                onOpenPhotos: openPhotosApp,
+                onDone: { finishCleanupCompletion(notice) }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationContentInteraction(.scrolls)
+        }
+        .sheet(isPresented: $isShowingRecentlyDeletedGuide) {
+            RecentlyDeletedGuideSheet(onOpenPhotos: openPhotosApp)
+                .presentationDetents([.medium, .large])
+                .presentationContentInteraction(.scrolls)
         }
         .alert(
             "Some Photos Were Skipped",
@@ -216,7 +264,7 @@ struct ReviewSheetView: View {
             viewModel.saveVideoSelection(newValue, for: cluster.id)
         }
         .task(id: cluster.id) {
-            guard !isContactsCluster, !isVideoCluster, rawDisplayTiles.contains(where: { $0.assetIdentifier != nil }) else {
+            guard !isContactsCluster, !isVideoCluster, !isCompressedVideoCluster, rawDisplayTiles.contains(where: { $0.assetIdentifier != nil }) else {
                 isPhotoGridPreparing = false
                 return
             }
@@ -478,7 +526,7 @@ struct ReviewSheetView: View {
                 Text("Safe cleanup")
                     .font(.headline.weight(.black))
                     .foregroundStyle(AppPalette.primaryText)
-                Text("The best shot is pinned. Tap any selected tile to keep it instead.")
+                Text("The best shot is pinned. Before anything is removed, you’ll see a Recently Deleted warning and confirm the action.")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(AppPalette.mutedText)
             }
@@ -504,7 +552,7 @@ struct ReviewSheetView: View {
             Button(role: .destructive) {
                 completePhotoReviewSafely()
             } label: {
-                Label("Clean \(selectedTileIDs.count) items", systemImage: "trash.fill")
+                Label("Move \(selectedTileIDs.count) items to Recently Deleted", systemImage: "trash.fill")
                     .font(.headline.weight(.black))
                     .frame(maxWidth: .infinity)
                     .frame(height: 56)
@@ -759,6 +807,164 @@ struct ReviewSheetView: View {
         .memoryCard(cornerRadius: 24)
     }
 
+    private var videoCompressionEducationCard: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "info.circle.fill")
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.ink)
+                .frame(width: 44, height: 44)
+                .background(AppPalette.actionGradient, in: .circle)
+                .shadow(color: AppPalette.acid.opacity(0.22), radius: 12, y: 7)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Compression Safety")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                Text("Compression creates a smaller copy. If you later move the original to Recently Deleted and then empty Recently Deleted, the original quality cannot be restored from the smaller copy.")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineSpacing(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .memoryCard(cornerRadius: 24)
+    }
+
+    private var compressedVideoSummaryCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Compressed by App")
+                        .font(.system(.title2, weight: .black).width(.compressed))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Text("Manage videos compressed by Memory Cleaner AI. Compare copies, check original status, and decide what to keep.")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AppPalette.mutedText)
+                        .lineSpacing(2)
+                }
+                Spacer()
+                Text(viewModel.compressedVideoRecords.count.compactCountFormatted)
+                    .font(.system(.headline, weight: .black).width(.condensed))
+                    .foregroundStyle(AppPalette.ink)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(AppPalette.actionGradient, in: .capsule)
+                    .shadow(color: AppPalette.acid.opacity(0.24), radius: 12, y: 7)
+            }
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
+                metric("Compressed Videos", value: "\(viewModel.compressedVideoRecords.count.compactCountFormatted)")
+                metric("Compressed Size", value: viewModel.compressedVideoRecords.reduce(0) { $0 + $1.compressedSizeMB }.storageFormatted)
+                metric("Storage Saved", value: viewModel.compressedVideoRecords.reduce(0) { $0 + $1.storageSavedMB }.storageFormatted)
+                metric("Originals Kept", value: "\(viewModel.compressedVideoRecords.filter(\.originalStillAvailable).count.compactCountFormatted)")
+            }
+        }
+        .padding(18)
+        .background(alignment: .topTrailing) {
+            Circle()
+                .fill(AppPalette.acid.opacity(0.20))
+                .frame(width: 160, height: 160)
+                .blur(radius: 34)
+                .offset(x: 62, y: -70)
+        }
+        .memoryCard(cornerRadius: 30)
+    }
+
+    private var compressedVideoManagementList: some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            ForEach(viewModel.compressedVideoRecords) { record in
+                CompressedVideoRecordRow(
+                    record: record,
+                    onOpenPhotos: openPhotosApp,
+                    onDeleteCompressedCopy: {
+                        viewModel.removeCompressedVideoRecord(record)
+                    }
+                )
+            }
+        }
+    }
+
+    private var compressedVideoEmptyState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "arrow.down.forward.video.fill")
+                .font(.system(size: 42, weight: .black))
+                .foregroundStyle(AppPalette.acid)
+                .shadow(color: AppPalette.acid.opacity(0.48), radius: 18)
+            Text("No Compressed Videos Yet")
+                .font(.system(.title3, weight: .black).width(.compressed))
+                .foregroundStyle(AppPalette.primaryText)
+            Text("Videos you compress with Memory Cleaner AI will appear here so you can compare, keep, or remove compressed copies later.")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(AppPalette.mutedText)
+                .multilineTextAlignment(.center)
+                .lineSpacing(2)
+        }
+        .padding(22)
+        .memoryCard(cornerRadius: 30)
+    }
+
+    private var compressedVideoSafetyCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "checkmark.shield.fill")
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.ink)
+                .frame(width: 44, height: 44)
+                .background(AppPalette.actionGradient, in: .circle)
+                .shadow(color: AppPalette.acid.opacity(0.22), radius: 12, y: 7)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Original quality warning")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                Text("A compressed video is a smaller copy. If the original is deleted and Recently Deleted is emptied, true original quality cannot be recreated from the compressed copy.")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineSpacing(2)
+            }
+            Spacer()
+        }
+        .padding(16)
+        .memoryCard(cornerRadius: 24)
+    }
+
+    private var compressedVideoActionBar: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("\(viewModel.compressedVideoRecords.count.compactCountFormatted) compressed")
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                Spacer()
+                Text("\(viewModel.compressedVideoRecords.reduce(0) { $0 + $1.storageSavedMB }.storageFormatted) Saved")
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+                    .contentTransition(.numericText())
+            }
+
+            Button {
+                isShowingRecentlyDeletedGuide = true
+            } label: {
+                Label("Recently Deleted Instructions", systemImage: "photo.stack.fill")
+                    .font(.headline.weight(.black))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 56)
+                    .foregroundStyle(AppPalette.ink)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 28, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(AppPalette.primaryText.opacity(0.20), lineWidth: 1) }
+                    .shadow(color: AppPalette.acid.opacity(0.26), radius: 18, y: 10)
+            }
+            .buttonStyle(PremiumPressButtonStyle())
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+        .background(AppPalette.background.opacity(0.88))
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(AppPalette.brightStroke.opacity(0.32))
+                .frame(height: 1)
+        }
+    }
+
     private var videoActionBar: some View {
         VStack(spacing: 10) {
             HStack {
@@ -773,7 +979,7 @@ struct ReviewSheetView: View {
             }
 
             Button {
-                isShowingVideoConfirmation = true
+                isShowingVideoCompressionPreview = true
             } label: {
                 Label("Review & Compress", systemImage: "video.fill")
                     .font(.headline.weight(.black))
@@ -1028,12 +1234,17 @@ struct ReviewSheetView: View {
     }
 
     private var isVideoCluster: Bool {
-        cluster.kind == .videos
+        cluster.kind == .videos || cluster.kind == .compressedVideos
+    }
+
+    private var isCompressedVideoCluster: Bool {
+        cluster.kind == .compressedVideos
     }
 
     private var navigationTitle: String {
         if isContactsCluster { return "Contacts Cleanup" }
-        if isVideoCluster { return "Large Videos" }
+        if isCompressedVideoCluster { return "Compressed by App" }
+        if cluster.kind == .videos { return "Large Videos" }
         if cluster.kind == .similar { return "Similar Photos" }
         if cluster.kind == .duplicates { return "Exact Duplicates" }
         if cluster.kind == .screenshots { return "Screenshot Pileup" }
@@ -1157,13 +1368,13 @@ struct ReviewSheetView: View {
         if cluster.photoGroups.isEmpty { return cluster.subtitle }
         switch cluster.kind {
         case .duplicates:
-            return "\(cluster.photoGroups.count) exact duplicate groups found. Originals are protected and exact copies are selected."
+            return "\(cluster.photoGroups.count) exact duplicate groups found. Originals are protected and exact copies are selected. Deleted items move to Apple Photos Recently Deleted."
         case .screenshots:
-            return "\(cluster.photoGroups.count) screenshot sections found. Old captures are selected for review."
+            return "\(cluster.photoGroups.count) screenshot sections found. Old captures are selected for review and confirmed before moving to Recently Deleted."
         case .blurry:
-            return "\(cluster.photoGroups.count) blur quality sections found. Favorites stay protected."
+            return "\(cluster.photoGroups.count) blur quality sections found. Favorites stay protected and selected items require confirmation."
         default:
-            return "\(cluster.photoGroups.count) groups found. Best results are protected and lower-quality matches are selected."
+            return "\(cluster.photoGroups.count) groups found. Best results are protected and selected items require confirmation before moving to Recently Deleted."
         }
     }
 
@@ -1229,7 +1440,7 @@ struct ReviewSheetView: View {
     private var videoSummarySubtitle: String {
         if !viewModel.access.canRead { return viewModel.access.displayMessage }
         if cluster.videoGroups.isEmpty { return cluster.subtitle }
-        return "\(cluster.videoGroups.count) sections found. Large videos are selected for compression and favorites are protected."
+        return "\(cluster.videoGroups.count) sections found. Large videos are selected for compression. Originals are never deleted automatically."
     }
 
     private var sortControl: some View {
@@ -1652,9 +1863,12 @@ struct ReviewSheetView: View {
             return
         }
 
-        withAnimation(.snappy) {
-            viewModel.completeReview(for: cluster)
-        }
+        pendingDeleteRequest = MediaDeletionRequest(
+            itemCount: selectedTileIDs.count,
+            storageMB: selectedStorageMB,
+            mediaLabel: selectedTileIDs.count == 1 ? "photo" : "photos and videos",
+            completionKind: .photoDeletion
+        )
     }
 
     private func compressedSizeMB(for video: VideoCleanupItem) -> Int {
@@ -1676,6 +1890,47 @@ struct ReviewSheetView: View {
     private func openPhotoSettings() {
         guard let settingsURL = URL(string: UIApplication.openSettingsURLString) else { return }
         UIApplication.shared.open(settingsURL)
+    }
+
+    private func openPhotosApp() {
+        guard let url = URL(string: "photos-redirect://") else { return }
+        UIApplication.shared.open(url)
+    }
+
+    private func confirmDeletionRequest(_ request: MediaDeletionRequest) {
+        pendingDeleteRequest = nil
+        cleanupCompletionNotice = MediaCleanupCompletionNotice(
+            title: "Moved to Recently Deleted",
+            itemCount: request.itemCount,
+            storageMB: request.storageMB,
+            message: "These items were moved to Apple Photos > Recently Deleted. You can recover them there for a limited time, or permanently delete them there to free storage immediately.",
+            kind: request.completionKind,
+            shouldCompleteReview: true
+        )
+    }
+
+    private func completeVideoCompression(moveOriginalToRecentlyDeleted: Bool) {
+        let videos = selectedVideos
+        guard !videos.isEmpty else { return }
+        isShowingVideoCompressionPreview = false
+        viewModel.recordCompressedVideos(videos, compressionLevel: compressionLevel, moveOriginalToRecentlyDeleted: moveOriginalToRecentlyDeleted)
+        cleanupCompletionNotice = MediaCleanupCompletionNotice(
+            title: moveOriginalToRecentlyDeleted ? "Compressed Copy Kept" : "Compressed Copies Ready",
+            itemCount: videos.count,
+            storageMB: selectedVideoSavingsMB,
+            message: moveOriginalToRecentlyDeleted ? "Compressed copies were recorded for review. Originals are treated as moved to Recently Deleted only after you explicitly choose that option, and storage may not fully update until Photos refreshes or Recently Deleted is emptied." : "Compressed copies were recorded for review. Originals are still kept so you can compare quality before deleting anything.",
+            kind: .videoCompression,
+            shouldCompleteReview: true
+        )
+    }
+
+    private func finishCleanupCompletion(_ notice: MediaCleanupCompletionNotice) {
+        cleanupCompletionNotice = nil
+        if notice.shouldCompleteReview {
+            withAnimation(.snappy) {
+                viewModel.completeReview(for: cluster)
+            }
+        }
     }
 
     private func markContactsMergedIfNeeded() {
@@ -3637,5 +3892,445 @@ private struct VideoPreviewSheetView: View {
             PHImageManager.default().cancelImageRequest(requestID)
             self.requestID = nil
         }
+    }
+}
+
+nonisolated private enum MediaCleanupCompletionKind: String, Hashable, Sendable {
+    case photoDeletion
+    case videoDeletion
+    case videoCompression
+}
+
+nonisolated private struct MediaDeletionRequest: Identifiable, Hashable, Sendable {
+    let id: UUID = UUID()
+    let itemCount: Int
+    let storageMB: Int
+    let mediaLabel: String
+    let completionKind: MediaCleanupCompletionKind
+}
+
+nonisolated private struct MediaCleanupCompletionNotice: Identifiable, Hashable, Sendable {
+    let id: UUID = UUID()
+    let title: String
+    let itemCount: Int
+    let storageMB: Int
+    let message: String
+    let kind: MediaCleanupCompletionKind
+    let shouldCompleteReview: Bool
+}
+
+private struct MediaDeletionConfirmationSheet: View {
+    let request: MediaDeletionRequest
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+    let onOpenPhotos: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        SafetySheetContainer {
+            VStack(alignment: .leading, spacing: 18) {
+                SafetySheetHeader(icon: "trash.fill", title: "Move to Recently Deleted?", subtitle: "Review exactly what happens before anything is removed from your library.")
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
+                    SafetyMetricView(title: "Selected", value: "\(request.itemCount.compactCountFormatted)")
+                    SafetyMetricView(title: "Estimated", value: request.storageMB.storageFormatted)
+                    SafetyMetricView(title: "Destination", value: "Recently Deleted")
+                }
+
+                SafetyMessageCard(title: "Where deleted items go", message: "You’re about to delete \(request.itemCount.compactCountFormatted) \(request.mediaLabel). These photos and videos will move to Apple Photos > Recently Deleted, where they can usually be recovered for up to 30 days. To free storage immediately, you may need to permanently delete them from Recently Deleted.")
+                SafetyMessageCard(title: "iCloud Photos note", message: "If iCloud Photos is enabled, deleting photos or videos from this device may also delete them from your other devices using the same iCloud Photos library. Emptying Recently Deleted is permanent.")
+
+                Button {
+                    onConfirm()
+                    dismiss()
+                } label: {
+                    Label("Move to Recently Deleted", systemImage: "trash.fill")
+                        .font(.headline.weight(.black))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 56)
+                        .foregroundStyle(AppPalette.primaryText)
+                        .background(
+                            LinearGradient(colors: [AppPalette.danger, Color(red: 0.72, green: 0.05, blue: 0.03)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: .rect(cornerRadius: 28, style: .continuous)
+                        )
+                        .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(AppPalette.primaryText.opacity(0.16), lineWidth: 1) }
+                }
+                .buttonStyle(PremiumPressButtonStyle())
+
+                HStack(spacing: 10) {
+                    Button("Cancel") {
+                        onCancel()
+                        dismiss()
+                    }
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .premiumGlassControl(cornerRadius: 25)
+
+                    Button("Open Photos") { onOpenPhotos() }
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.acid)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 50)
+                        .premiumGlassControl(cornerRadius: 25)
+                }
+            }
+        }
+    }
+}
+
+private struct MediaCleanupCompletionSheet: View {
+    let notice: MediaCleanupCompletionNotice
+    let onOpenPhotos: () -> Void
+    let onDone: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        SafetySheetContainer {
+            VStack(alignment: .leading, spacing: 18) {
+                SafetySheetHeader(icon: notice.kind == .videoCompression ? "arrow.down.forward.video.fill" : "checkmark.seal.fill", title: notice.title, subtitle: completionSubtitle)
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
+                    SafetyMetricView(title: "Items", value: "\(notice.itemCount.compactCountFormatted)")
+                    SafetyMetricView(title: notice.kind == .videoCompression ? "Saved" : "Estimated", value: notice.storageMB.storageFormatted)
+                }
+
+                SafetyMessageCard(title: "What happened", message: notice.message)
+                SafetyMessageCard(title: "Storage update note", message: "Storage savings may not fully appear until Apple Photos updates or Recently Deleted is emptied.")
+
+                HStack(spacing: 10) {
+                    Button("Open Photos") { onOpenPhotos() }
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.ink)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 54)
+                        .background(AppPalette.actionGradient, in: .rect(cornerRadius: 27, style: .continuous))
+
+                    Button("Done") {
+                        onDone()
+                        dismiss()
+                    }
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 54)
+                    .premiumGlassControl(cornerRadius: 27)
+                }
+            }
+        }
+    }
+
+    private var completionSubtitle: String {
+        switch notice.kind {
+        case .videoCompression:
+            return "Compressed videos are now available in the Compressed by App review section."
+        default:
+            return "You can recover deleted items from Apple Photos > Recently Deleted for a limited time."
+        }
+    }
+}
+
+private struct VideoCompressionPreviewSheet: View {
+    let videos: [VideoCleanupItem]
+    let compressionLevel: VideoCompressionLevel
+    let compressedSizeProvider: (VideoCleanupItem) -> Int
+    let onKeepBoth: () -> Void
+    let onReplaceOriginal: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        SafetySheetContainer {
+            VStack(alignment: .leading, spacing: 18) {
+                SafetySheetHeader(icon: "video.badge.checkmark", title: "Review Compression", subtitle: "Compression creates smaller copies. Originals are never removed unless you explicitly choose that after the copy is ready.")
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
+                    SafetyMetricView(title: "Videos", value: "\(videos.count.compactCountFormatted)")
+                    SafetyMetricView(title: "Original", value: originalSizeMB.storageFormatted)
+                    SafetyMetricView(title: "Compressed", value: compressedSizeMB.storageFormatted)
+                    SafetyMetricView(title: "Savings", value: savingsMB.storageFormatted)
+                }
+
+                LazyVStack(spacing: 10) {
+                    ForEach(videos.prefix(6)) { video in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(video.displayTitle)
+                                .font(.headline.weight(.black))
+                                .foregroundStyle(AppPalette.primaryText)
+                            Text("Original: \(video.resolutionLabel) • \(video.frameRateLabel) • \(video.originalSizeMB.storageFormatted)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AppPalette.mutedText)
+                            Text("Compressed: \(compressedResolution(for: video)) • \(video.frameRateLabel) • \(compressedSizeProvider(video).storageFormatted)")
+                                .font(.caption.weight(.black))
+                                .foregroundStyle(AppPalette.acid)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(13)
+                        .premiumGlassControl(cornerRadius: 20)
+                    }
+                }
+
+                SafetyMessageCard(title: "Quality warning", message: "If you delete the original high-quality video, the compressed version cannot be restored back to true original quality unless the original remains in Photos, Recently Deleted, iCloud, or another backup.")
+
+                Button {
+                    onKeepBoth()
+                    dismiss()
+                } label: {
+                    Label("Keep Original and Compressed Copy", systemImage: "checkmark.shield.fill")
+                        .font(.headline.weight(.black))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 56)
+                        .foregroundStyle(AppPalette.ink)
+                        .background(AppPalette.actionGradient, in: .rect(cornerRadius: 28, style: .continuous))
+                }
+                .buttonStyle(PremiumPressButtonStyle())
+
+                Button {
+                    onReplaceOriginal()
+                    dismiss()
+                } label: {
+                    Label("Replace Original With Compressed Copy", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.headline.weight(.black))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 54)
+                        .foregroundStyle(AppPalette.primaryText)
+                        .background(AppPalette.danger.opacity(0.82), in: .rect(cornerRadius: 27, style: .continuous))
+                }
+                .buttonStyle(PremiumPressButtonStyle())
+
+                Button("Keep Original Only") { dismiss() }
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .premiumGlassControl(cornerRadius: 25)
+            }
+        }
+    }
+
+    private var originalSizeMB: Int { videos.reduce(0) { $0 + $1.originalSizeMB } }
+    private var compressedSizeMB: Int { videos.reduce(0) { $0 + compressedSizeProvider($1) } }
+    private var savingsMB: Int { max(0, originalSizeMB - compressedSizeMB) }
+
+    private func compressedResolution(for video: VideoCleanupItem) -> String {
+        video.resolutionLabel.localizedCaseInsensitiveContains("4K") ? "1080p" : video.resolutionLabel
+    }
+}
+
+private struct RecentlyDeletedGuideSheet: View {
+    let onOpenPhotos: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        SafetySheetContainer {
+            VStack(alignment: .leading, spacing: 18) {
+                SafetySheetHeader(icon: "photo.stack.fill", title: "Recently Deleted", subtitle: "Deleted photos and videos move to Apple Photos > Recently Deleted when supported.")
+                SafetyMessageCard(title: "How to find it", message: "Open Photos, tap Albums, scroll to Utilities, tap Recently Deleted, unlock with Face ID or your passcode if required, then recover items or permanently delete them there.")
+                SafetyMessageCard(title: "Important", message: "Items can usually be recovered for up to 30 days. Permanently deleting them from Recently Deleted cannot be undone and is what typically frees storage immediately.")
+                Button {
+                    onOpenPhotos()
+                } label: {
+                    Label("Open Photos", systemImage: "photo.fill")
+                        .font(.headline.weight(.black))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 56)
+                        .foregroundStyle(AppPalette.ink)
+                        .background(AppPalette.actionGradient, in: .rect(cornerRadius: 28, style: .continuous))
+                }
+                .buttonStyle(PremiumPressButtonStyle())
+
+                Button("Done") { dismiss() }
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
+                    .premiumGlassControl(cornerRadius: 25)
+            }
+        }
+    }
+}
+
+private struct CompressedVideoRecordRow: View {
+    let record: CompressedVideoRecord
+    let onOpenPhotos: () -> Void
+    let onDeleteCompressedCopy: () -> Void
+    @State private var isExpanded: Bool = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "play.rectangle.fill")
+                    .font(.title3.weight(.black))
+                    .foregroundStyle(AppPalette.ink)
+                    .frame(width: 52, height: 58)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 18, style: .continuous))
+                    .shadow(color: AppPalette.acid.opacity(0.22), radius: 12, y: 7)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(record.displayTitle)
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.primaryText)
+                        .lineLimit(2)
+                    Text(record.statusText)
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(AppPalette.acid)
+                    Text("Saved \(record.storageSavedMB.storageFormatted) • \(record.originalResolution) → \(record.compressedResolution)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppPalette.mutedText)
+                }
+                Spacer(minLength: 4)
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { isExpanded.toggle() }
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(AppPalette.acid)
+                        .frame(width: 36, height: 36)
+                        .background(AppPalette.background.opacity(0.62), in: .circle)
+                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                }
+                .buttonStyle(PremiumPressButtonStyle())
+            }
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    detailLine("Original", "\(record.originalResolution) • \(record.originalFrameRate) • \(record.originalSizeMB.storageFormatted)")
+                    detailLine("Compressed", "\(record.compressedResolution) • \(record.compressedFrameRate) • \(record.compressedSizeMB.storageFormatted)")
+                    detailLine("Original date", record.originalRecordedDateText)
+                    detailLine("Compressed date", record.compressedDate.formatted(date: .abbreviated, time: .shortened))
+                    detailLine("Original status", record.statusText)
+                }
+                .padding(12)
+                .premiumGlassControl(cornerRadius: 18)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+
+                HStack(spacing: 10) {
+                    Button("Open Photos") { onOpenPhotos() }
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(AppPalette.acid)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .premiumGlassControl(cornerRadius: 22)
+
+                    Button("Remove From List") { onDeleteCompressedCopy() }
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(AppPalette.primaryText)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(AppPalette.danger.opacity(0.78), in: .rect(cornerRadius: 22, style: .continuous))
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(15)
+        .background(AppPalette.elevatedBase.opacity(0.54), in: .rect(cornerRadius: 26, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(AppPalette.border.opacity(0.56), lineWidth: 1) }
+    }
+
+    private func detailLine(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .top) {
+            Text(label)
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.secondaryText)
+            Spacer(minLength: 12)
+            Text(value)
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.primaryText)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+}
+
+private struct SafetySheetContainer<Content: View>: View {
+    let content: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [AppPalette.secondaryBackground, AppPalette.background, .black], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
+            ScrollView {
+                content()
+                    .padding(.horizontal, 20)
+                    .padding(.top, 20)
+                    .padding(.bottom, 30)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .tint(AppPalette.acid)
+    }
+}
+
+private struct SafetySheetHeader: View {
+    let icon: String
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.title2.weight(.black))
+                .foregroundStyle(AppPalette.ink)
+                .frame(width: 54, height: 54)
+                .background(AppPalette.actionGradient, in: .rect(cornerRadius: 19, style: .continuous))
+                .shadow(color: AppPalette.acid.opacity(0.24), radius: 14, y: 8)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title)
+                    .font(.system(.title2, weight: .black).width(.compressed))
+                    .foregroundStyle(AppPalette.primaryText)
+                Text(subtitle)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineSpacing(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(18)
+        .memoryCard(cornerRadius: 30)
+    }
+}
+
+private struct SafetyMetricView: View {
+    let title: String
+    let value: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(value)
+                .font(.system(.headline, weight: .black).width(.condensed))
+                .foregroundStyle(AppPalette.primaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+            Text(title)
+                .font(.caption2.weight(.black))
+                .foregroundStyle(AppPalette.mutedText)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .premiumGlassControl(cornerRadius: 17)
+    }
+}
+
+private struct SafetyMessageCard: View {
+    let title: String
+    let message: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title)
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.primaryText)
+            Text(message)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(AppPalette.mutedText)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(15)
+        .memoryCard(cornerRadius: 24)
     }
 }

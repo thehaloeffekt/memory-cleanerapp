@@ -174,6 +174,12 @@ struct CleanerClusterCardView: View, Equatable {
                 CardMetric(label: "Estimated savings", value: videoSavingsText, detail: nil),
                 CardMetric(label: "Compression savings", value: videoReductionText, detail: "estimated size reduction after compression")
             ]
+        case .compressedVideos:
+            [
+                CardMetric(label: "Compressed videos", value: videoCountText, detail: nil),
+                CardMetric(label: "Storage saved", value: videoSavingsText, detail: nil),
+                CardMetric(label: "Original status", value: "Review", detail: "compare compressed copies and originals")
+            ]
         case .contacts:
             [
                 CardMetric(label: "Duplicate groups found", value: contactGroupText, detail: nil),
@@ -234,6 +240,8 @@ struct CleanerClusterCardView: View, Equatable {
             "Blurry Photos"
         case .videos:
             "Large Videos"
+        case .compressedVideos:
+            "Compressed by App"
         case .contacts:
             "Duplicate Contacts"
         }
@@ -251,6 +259,8 @@ struct CleanerClusterCardView: View, Equatable {
             "camera.filters"
         case .videos:
             "play.rectangle.fill"
+        case .compressedVideos:
+            "arrow.down.forward.video.fill"
         case .contacts:
             "person.2.fill"
         }
@@ -268,6 +278,8 @@ struct CleanerClusterCardView: View, Equatable {
             AppPalette.acid.opacity(0.88)
         case .videos:
             AppPalette.amberShadow
+        case .compressedVideos:
+            AppPalette.acid
         case .contacts:
             AppPalette.acid
         }

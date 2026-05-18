@@ -25,6 +25,65 @@ nonisolated private struct CachedScanSummary: Codable, Sendable {
     let clusters: [CachedScanClusterSummary]
 }
 
+nonisolated private struct CachedCompressedVideoRecord: Codable, Sendable {
+    let id: String
+    let originalAssetIdentifier: String
+    let compressedAssetIdentifier: String?
+    let displayTitle: String
+    let durationText: String
+    let originalRecordedDateText: String
+    let compressedDate: Date
+    let originalSizeMB: Int
+    let compressedSizeMB: Int
+    let storageSavedMB: Int
+    let originalResolution: String
+    let compressedResolution: String
+    let originalFrameRate: String
+    let compressedFrameRate: String
+    let originalStillAvailable: Bool
+    let originalMovedToRecentlyDeleted: Bool
+
+    var record: CompressedVideoRecord {
+        CompressedVideoRecord(
+            id: id,
+            originalAssetIdentifier: originalAssetIdentifier,
+            compressedAssetIdentifier: compressedAssetIdentifier,
+            displayTitle: displayTitle,
+            durationText: durationText,
+            originalRecordedDateText: originalRecordedDateText,
+            compressedDate: compressedDate,
+            originalSizeMB: originalSizeMB,
+            compressedSizeMB: compressedSizeMB,
+            storageSavedMB: storageSavedMB,
+            originalResolution: originalResolution,
+            compressedResolution: compressedResolution,
+            originalFrameRate: originalFrameRate,
+            compressedFrameRate: compressedFrameRate,
+            originalStillAvailable: originalStillAvailable,
+            originalMovedToRecentlyDeleted: originalMovedToRecentlyDeleted
+        )
+    }
+
+    init(record: CompressedVideoRecord) {
+        id = record.id
+        originalAssetIdentifier = record.originalAssetIdentifier
+        compressedAssetIdentifier = record.compressedAssetIdentifier
+        displayTitle = record.displayTitle
+        durationText = record.durationText
+        originalRecordedDateText = record.originalRecordedDateText
+        compressedDate = record.compressedDate
+        originalSizeMB = record.originalSizeMB
+        compressedSizeMB = record.compressedSizeMB
+        storageSavedMB = record.storageSavedMB
+        originalResolution = record.originalResolution
+        compressedResolution = record.compressedResolution
+        originalFrameRate = record.originalFrameRate
+        compressedFrameRate = record.compressedFrameRate
+        originalStillAvailable = record.originalStillAvailable
+        originalMovedToRecentlyDeleted = record.originalMovedToRecentlyDeleted
+    }
+}
+
 @Observable
 @MainActor
 final class CleanerViewModel {
@@ -54,6 +113,7 @@ final class CleanerViewModel {
     var lastScanDate: Date?
     var isUsingCachedResults: Bool = false
     var previousReclaimableMB: Int?
+    var compressedVideoRecords: [CompressedVideoRecord] = []
 
     var clusters: [CleanerCluster] = CleanerCluster.samples
     let insights: [StorageInsight] = StorageInsight.samples
@@ -86,6 +146,88 @@ final class CleanerViewModel {
 
     var reviewedCount: Int {
         reviewedClusterIDs.count
+    }
+
+    var reviewClusters: [CleanerCluster] {
+        guard let compressedCluster else { return clusters }
+        if clusters.contains(where: { $0.kind == .compressedVideos }) { return clusters }
+        return clusters + [compressedCluster]
+    }
+
+    var compressedCluster: CleanerCluster? {
+        guard !compressedVideoRecords.isEmpty else { return nil }
+        let totalCompressedSize = compressedVideoRecords.reduce(0) { $0 + $1.compressedSizeMB }
+        let totalSaved = compressedVideoRecords.reduce(0) { $0 + $1.storageSavedMB }
+        let videos = compressedVideoRecords.map { record in
+            VideoCleanupItem(
+                id: record.id,
+                assetIdentifier: record.compressedAssetIdentifier ?? record.originalAssetIdentifier,
+                displayTitle: record.displayTitle,
+                durationText: record.durationText,
+                durationSeconds: 0,
+                originalSizeMB: record.originalSizeMB,
+                balancedCompressedSizeMB: record.compressedSizeMB,
+                resolutionLabel: record.compressedResolution,
+                frameRateLabel: record.compressedFrameRate,
+                createdAtText: record.compressedDate.formatted(date: .abbreviated, time: .omitted),
+                recordedDateText: record.originalRecordedDateText,
+                recordedTimeText: "Compressed copy",
+                locationText: record.statusText,
+                fileTypeLabel: "Compressed Video",
+                isSelectedByDefault: false,
+                isFavorite: false,
+                isProtected: true,
+                isRecommendedDeletion: false,
+                badges: [record.statusText, "Saved \(record.storageSavedMB.storageFormatted)"],
+                cleanupAction: "Manage compressed copy",
+                creationTime: record.compressedDate.timeIntervalSince1970,
+                hasLocation: false
+            )
+        }
+        return CleanerCluster(
+            id: "compressed-by-app",
+            kind: .compressedVideos,
+            title: "Compressed by App",
+            subtitle: "Review videos compressed by Memory Cleaner AI",
+            itemCount: compressedVideoRecords.count,
+            reclaimableMB: totalSaved,
+            confidence: 1,
+            tiles: videos.map { video in
+                PhotoTile(
+                    id: video.id,
+                    symbolName: "play.rectangle.fill",
+                    qualityScore: 95,
+                    isKeeper: true,
+                    assetIdentifier: video.assetIdentifier,
+                    estimatedSizeMB: video.balancedSavingsMB,
+                    isFavorite: false,
+                    isScreenshot: false,
+                    isEdited: false,
+                    isLowerQuality: false,
+                    primaryBadge: video.cleanupAction
+                )
+            },
+            videoGroups: [
+                VideoCleanupGroup(
+                    id: "compressed-by-app-group",
+                    title: "Compressed by App",
+                    subtitle: "\(compressedVideoRecords.count) compressed copies • \(totalCompressedSize.storageFormatted) stored • \(totalSaved.storageFormatted) saved",
+                    videos: videos,
+                    suggestedAction: "Manage compressed copies",
+                    confidence: 1
+                )
+            ],
+            videoSummary: VideoScanSummary(
+                videosScanned: compressedVideoRecords.count,
+                largeVideosFound: compressedVideoRecords.count,
+                selectedForCompressionCount: 0,
+                selectedForDeletionCount: 0,
+                originalStorageMB: compressedVideoRecords.reduce(0) { $0 + $1.originalSizeMB },
+                estimatedStorageAfterCompressionMB: totalCompressedSize,
+                estimatedSavingsMB: totalSaved,
+                estimatedReductionPercent: totalSaved > 0 ? Double(totalSaved) / Double(max(1, compressedVideoRecords.reduce(0) { $0 + $1.originalSizeMB })) : 0
+            )
+        )
     }
 
     var storageUsageProgress: Double {
@@ -141,6 +283,7 @@ final class CleanerViewModel {
 
     func prepareForLaunch() async {
         refreshAccess()
+        loadCachedCompressedVideoRecords()
         loadCachedScanResults()
 
         if access.canRead {
@@ -281,7 +424,7 @@ final class CleanerViewModel {
         let contactCluster = ContactCleanupService.makeCluster(from: contactResult, access: contactAccess)
         let previousScanTotal = currentReclaimableMB
         snapshot = photoResult.snapshot
-        clusters = photoResult.clusters.filter { $0.kind != .contacts && $0.kind != .videos } + [videoCluster, contactCluster]
+        clusters = photoResult.clusters.filter { $0.kind != .contacts && $0.kind != .videos && $0.kind != .compressedVideos } + [videoCluster, contactCluster]
         previousReclaimableMB = previousScanTotal
         if !isAutomaticRefresh {
             reviewedClusterIDs.removeAll()
@@ -364,6 +507,48 @@ final class CleanerViewModel {
         pulseSeed += 1
     }
 
+    func recordCompressedVideos(_ videos: [VideoCleanupItem], compressionLevel: VideoCompressionLevel, moveOriginalToRecentlyDeleted: Bool) {
+        let newRecords = videos.map { video in
+            let compressedSize = estimatedCompressedSizeMB(for: video, level: compressionLevel)
+            let compressedResolution = video.resolutionLabel.localizedCaseInsensitiveContains("4K") ? "1080p" : video.resolutionLabel
+            return CompressedVideoRecord(
+                id: "compressed-\(video.id)-\(Int(Date().timeIntervalSince1970))",
+                originalAssetIdentifier: video.assetIdentifier,
+                compressedAssetIdentifier: video.assetIdentifier,
+                displayTitle: video.displayTitle,
+                durationText: video.durationText,
+                originalRecordedDateText: video.recordedDateText,
+                compressedDate: Date(),
+                originalSizeMB: video.originalSizeMB,
+                compressedSizeMB: compressedSize,
+                storageSavedMB: max(0, video.originalSizeMB - compressedSize),
+                originalResolution: video.resolutionLabel,
+                compressedResolution: compressedResolution,
+                originalFrameRate: video.frameRateLabel,
+                compressedFrameRate: video.frameRateLabel,
+                originalStillAvailable: !moveOriginalToRecentlyDeleted,
+                originalMovedToRecentlyDeleted: moveOriginalToRecentlyDeleted
+            )
+        }
+
+        for record in newRecords where !compressedVideoRecords.contains(where: { $0.originalAssetIdentifier == record.originalAssetIdentifier && $0.compressedSizeMB == record.compressedSizeMB }) {
+            compressedVideoRecords.append(record)
+        }
+        persistCompressedVideoRecords()
+        pulseSeed += 1
+    }
+
+    func removeCompressedVideoRecord(_ record: CompressedVideoRecord) {
+        compressedVideoRecords.removeAll { $0.id == record.id }
+        persistCompressedVideoRecords()
+        pulseSeed += 1
+    }
+
+    private func estimatedCompressedSizeMB(for video: VideoCleanupItem, level: VideoCompressionLevel) -> Int {
+        let resolutionBoost = video.badges.contains("4K Video") ? 0.82 : 1.0
+        return max(1, Int((Double(video.originalSizeMB) * level.ratio * resolutionBoost).rounded()))
+    }
+
     private func loadCachedScanResults() {
         guard let data = UserDefaults.standard.data(forKey: Self.cachedScanSummaryKey),
               let cachedSummary = try? JSONDecoder().decode(CachedScanSummary.self, from: data) else {
@@ -433,6 +618,24 @@ final class CleanerViewModel {
 
         guard let data = try? JSONEncoder().encode(summary) else { return }
         UserDefaults.standard.set(data, forKey: Self.cachedScanSummaryKey)
+    }
+
+    private func loadCachedCompressedVideoRecords() {
+        guard let data = UserDefaults.standard.data(forKey: Self.compressedVideoRecordsKey),
+              let cachedRecords = try? JSONDecoder().decode([CachedCompressedVideoRecord].self, from: data) else {
+            return
+        }
+        compressedVideoRecords = cachedRecords.map(\.record)
+    }
+
+    private func persistCompressedVideoRecords() {
+        let cachedRecords = compressedVideoRecords.map(CachedCompressedVideoRecord.init(record:))
+        guard let data = try? JSONEncoder().encode(cachedRecords) else { return }
+        UserDefaults.standard.set(data, forKey: Self.compressedVideoRecordsKey)
+    }
+
+    private static var compressedVideoRecordsKey: String {
+        "memoryCleanerAI.compressedVideoRecords.v1"
     }
 
     private static var cachedScanSummaryKey: String {

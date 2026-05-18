@@ -70,7 +70,7 @@ struct ContentView: View {
     }
 
     private func reviewCluster(for cluster: CleanerCluster) -> CleanerCluster {
-        viewModel.clusters.first { $0.id == cluster.id } ?? cluster
+        viewModel.reviewClusters.first { $0.id == cluster.id } ?? cluster
     }
 
     private func runStartupFlow() async {
