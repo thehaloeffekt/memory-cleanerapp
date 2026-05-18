@@ -30,6 +30,10 @@ nonisolated enum ReviewSortOption: String, CaseIterable, Identifiable, Sendable 
     case duplicatesMost
     case mostCompleteFirst
     case missingInformationFirst
+    case samePhoneNumber
+    case sameEmailAddress
+    case needsReview
+    case sourceAccount
 
     var id: String { rawValue }
 
@@ -43,7 +47,12 @@ nonisolated enum ReviewSortOption: String, CaseIterable, Identifiable, Sendable 
                 .nameZA,
                 .duplicatesMost,
                 .mostCompleteFirst,
-                .missingInformationFirst
+                .missingInformationFirst,
+                .samePhoneNumber,
+                .sameEmailAddress,
+                .needsReview,
+                .sourceAccount,
+                .selectedFirst
             ]
         case .videos:
             return [
@@ -185,6 +194,14 @@ nonisolated enum ReviewSortOption: String, CaseIterable, Identifiable, Sendable 
             return "Most Complete Contact First"
         case .missingInformationFirst:
             return "Missing Information First"
+        case .samePhoneNumber:
+            return "Same Phone Number"
+        case .sameEmailAddress:
+            return "Same Email Address"
+        case .needsReview:
+            return "Needs Review"
+        case .sourceAccount:
+            return "Contact Source / Account"
         }
     }
 
@@ -248,6 +265,14 @@ nonisolated enum ReviewSortOption: String, CaseIterable, Identifiable, Sendable 
             return "Most Complete"
         case .missingInformationFirst:
             return "Missing Info"
+        case .samePhoneNumber:
+            return "Same Phone"
+        case .sameEmailAddress:
+            return "Same Email"
+        case .needsReview:
+            return "Needs Review"
+        case .sourceAccount:
+            return "Source"
         }
     }
 
@@ -313,6 +338,14 @@ nonisolated enum ReviewSortOption: String, CaseIterable, Identifiable, Sendable 
             return "Prioritizes groups with the most complete recommended contact."
         case .missingInformationFirst:
             return "Moves duplicate groups with missing fields higher for merge review."
+        case .samePhoneNumber:
+            return "Prioritizes duplicate groups matched by shared phone numbers."
+        case .sameEmailAddress:
+            return "Prioritizes duplicate groups matched by shared email addresses."
+        case .needsReview:
+            return "Moves lower-confidence or conflicting contact groups higher for careful review."
+        case .sourceAccount:
+            return "Groups or sorts contacts by available source account details when available."
         }
     }
 }

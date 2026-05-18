@@ -91,10 +91,12 @@ nonisolated enum ContactCleanupService {
             CNContactNicknameKey as CNKeyDescriptor,
             CNContactOrganizationNameKey as CNKeyDescriptor,
             CNContactJobTitleKey as CNKeyDescriptor,
+            CNContactDepartmentNameKey as CNKeyDescriptor,
             CNContactPhoneNumbersKey as CNKeyDescriptor,
             CNContactEmailAddressesKey as CNKeyDescriptor,
             CNContactPostalAddressesKey as CNKeyDescriptor,
             CNContactBirthdayKey as CNKeyDescriptor,
+            CNContactDatesKey as CNKeyDescriptor,
             CNContactUrlAddressesKey as CNKeyDescriptor,
             CNContactSocialProfilesKey as CNKeyDescriptor,
             CNContactImageDataAvailableKey as CNKeyDescriptor
@@ -270,7 +272,8 @@ nonisolated enum ContactCleanupService {
             contacts: items,
             recommendedKeeperID: keeper?.identifier,
             suggestedAction: suggestedAction,
-            confidence: confidence
+            confidence: confidence,
+            matchReason: reasonBadge
         )
     }
 
@@ -290,15 +293,27 @@ nonisolated enum ContactCleanupService {
             contactIdentifier: contact.identifier,
             displayName: contact.displayName,
             initials: contact.initials,
+            firstName: contact.firstName,
+            lastName: contact.lastName,
+            nickname: contact.nickname,
             phoneNumber: contact.displayPhoneNumber,
             emailAddress: contact.displayEmailAddress,
             organization: contact.organizationDisplay,
+            company: contact.organizationName.trimmedNil,
+            jobTitle: contact.jobTitle.trimmedNil,
+            department: contact.departmentName.trimmedNil,
+            birthday: contact.birthdayText,
+            contactPhotoAvailable: contact.hasAvatar,
+            sourceAccount: contact.sourceAccount,
             detailFields: contact.detailFields,
             mergePreviewFields: contact.mergePreviewFields,
+            detailSections: contact.detailSections,
+            mergeSections: contact.mergeSections,
+            conflictFields: contact.conflictFields,
             qualityScore: contact.qualityScore,
             isKeeper: isKeeper,
             isProtected: false,
-            badges: Array(badges.prefix(4)),
+            badges: Array(badges.prefix(5)),
             cleanupAction: isKeeper ? "Keep best contact" : suggestedAction
         )
     }
@@ -334,13 +349,13 @@ nonisolated enum ContactCleanupService {
     private static func title(for mode: ContactGroupTitleMode, count: Int) -> String {
         switch mode {
         case .duplicates:
-            "\(count) Duplicates"
+            "\(count) Duplicate Contacts"
         case .similar:
-            "\(count) Similar Contacts"
+            "\(count) Duplicate Contacts"
         case .incomplete:
-            "\(count) Duplicates"
+            "\(count) Duplicate Contacts"
         case .empty:
-            "\(count) Duplicates"
+            "\(count) Duplicate Contacts"
         }
     }
 
@@ -477,6 +492,9 @@ nonisolated private struct ContactInfo: Hashable, Sendable {
     let identifier: String
     let displayName: String
     let initials: String
+    let firstName: String?
+    let lastName: String?
+    let nickname: String?
     let normalizedName: String
     let phoneNumbers: [String]
     let emailAddresses: [String]
@@ -484,11 +502,16 @@ nonisolated private struct ContactInfo: Hashable, Sendable {
     let displayEmailAddress: String?
     let organizationName: String
     let jobTitle: String
-    let postalAddressCount: Int
+    let departmentName: String
     let birthdayText: String?
-    let websiteCount: Int
-    let socialProfileCount: Int
+    let labeledPhoneNumbers: [ContactDetailField]
+    let labeledEmailAddresses: [ContactDetailField]
+    let labeledPostalAddresses: [ContactDetailField]
+    let importantDates: [ContactDetailField]
+    let websiteFields: [ContactDetailField]
+    let socialProfileFields: [ContactDetailField]
     let hasAvatar: Bool
+    let sourceAccount: String?
 
     init(contact: CNContact) {
         let nameParts = [contact.givenName, contact.middleName, contact.familyName, contact.nickname]
@@ -504,10 +527,14 @@ nonisolated private struct ContactInfo: Hashable, Sendable {
         let normalizedEmails = contact.emailAddresses
             .map { ContactCleanupService.normalizeEmail(String($0.value)) }
             .filter { !$0.isEmpty }
+        let birthdayText = ContactInfo.dateText(from: contact.birthday)
 
         self.identifier = contact.identifier
         self.displayName = displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Unnamed Contact" : displayName
         self.initials = ContactInfo.makeInitials(from: displayName.isEmpty ? fallbackName : displayName)
+        self.firstName = contact.givenName.trimmedNil
+        self.lastName = contact.familyName.trimmedNil
+        self.nickname = contact.nickname.trimmedNil
         self.normalizedName = normalizedName
         self.phoneNumbers = Array(Set(normalizedPhones)).sorted()
         self.emailAddresses = Array(Set(normalizedEmails)).sorted()
@@ -515,15 +542,20 @@ nonisolated private struct ContactInfo: Hashable, Sendable {
         self.displayEmailAddress = contact.emailAddresses.first.map { String($0.value) }
         self.organizationName = contact.organizationName
         self.jobTitle = contact.jobTitle
-        self.postalAddressCount = contact.postalAddresses.count
-        self.birthdayText = ContactInfo.birthdayText(from: contact.birthday)
-        self.websiteCount = contact.urlAddresses.count
-        self.socialProfileCount = contact.socialProfiles.count
+        self.departmentName = contact.departmentName
+        self.birthdayText = birthdayText
+        self.labeledPhoneNumbers = ContactInfo.phoneFields(from: contact.phoneNumbers)
+        self.labeledEmailAddresses = ContactInfo.emailFields(from: contact.emailAddresses)
+        self.labeledPostalAddresses = ContactInfo.addressFields(from: contact.postalAddresses)
+        self.importantDates = ContactInfo.dateFields(from: contact.dates)
+        self.websiteFields = ContactInfo.websiteFields(from: contact.urlAddresses)
+        self.socialProfileFields = ContactInfo.socialFields(from: contact.socialProfiles)
         self.hasAvatar = contact.imageDataAvailable
+        self.sourceAccount = nil
     }
 
     var isEmpty: Bool {
-        normalizedName.isEmpty && phoneNumbers.isEmpty && emailAddresses.isEmpty && organizationName.isEmpty && jobTitle.isEmpty
+        normalizedName.isEmpty && phoneNumbers.isEmpty && emailAddresses.isEmpty && organizationName.isEmpty && jobTitle.isEmpty && labeledPostalAddresses.isEmpty
     }
 
     var isIncomplete: Bool {
@@ -534,6 +566,7 @@ nonisolated private struct ContactInfo: Hashable, Sendable {
         if !organizationName.isEmpty && !jobTitle.isEmpty { return "\(jobTitle), \(organizationName)" }
         if !organizationName.isEmpty { return organizationName }
         if !jobTitle.isEmpty { return jobTitle }
+        if !departmentName.isEmpty { return departmentName }
         return nil
     }
 
@@ -543,10 +576,11 @@ nonisolated private struct ContactInfo: Hashable, Sendable {
         if !emailAddresses.isEmpty { fields.append("\(emailAddresses.count) email") }
         if !organizationName.isEmpty { fields.append("Company") }
         if !jobTitle.isEmpty { fields.append("Job title") }
-        if postalAddressCount > 0 { fields.append("\(postalAddressCount) address") }
+        if !departmentName.isEmpty { fields.append("Department") }
+        if !labeledPostalAddresses.isEmpty { fields.append("\(labeledPostalAddresses.count) address") }
         if birthdayText != nil { fields.append("Birthday") }
-        if websiteCount > 0 { fields.append("\(websiteCount) website") }
-        if socialProfileCount > 0 { fields.append("\(socialProfileCount) social") }
+        if !websiteFields.isEmpty { fields.append("\(websiteFields.count) website") }
+        if !socialProfileFields.isEmpty { fields.append("\(socialProfileFields.count) social") }
         if hasAvatar { fields.append("Photo") }
         return fields
     }
@@ -557,11 +591,49 @@ nonisolated private struct ContactInfo: Hashable, Sendable {
         if let displayPhoneNumber { fields.append("Phone: \(displayPhoneNumber)") }
         if let displayEmailAddress { fields.append("Email: \(displayEmailAddress)") }
         if let organizationDisplay { fields.append("Work: \(organizationDisplay)") }
-        if postalAddressCount > 0 { fields.append("Addresses: \(postalAddressCount)") }
+        if !labeledPostalAddresses.isEmpty { fields.append("Addresses: \(labeledPostalAddresses.count)") }
         if let birthdayText { fields.append("Birthday: \(birthdayText)") }
-        if websiteCount > 0 { fields.append("Websites: \(websiteCount)") }
-        if socialProfileCount > 0 { fields.append("Social profiles: \(socialProfileCount)") }
+        if !websiteFields.isEmpty { fields.append("Websites: \(websiteFields.count)") }
+        if !socialProfileFields.isEmpty { fields.append("Social profiles: \(socialProfileFields.count)") }
         return fields
+    }
+
+    var detailSections: [ContactDetailSection] {
+        var sections: [ContactDetailSection] = []
+        let nameFields = [
+            firstName.map { ContactDetailField(label: "First Name", value: $0, iconName: "textformat") },
+            lastName.map { ContactDetailField(label: "Last Name", value: $0, iconName: "textformat") },
+            nickname.map { ContactDetailField(label: "Nickname", value: $0, iconName: "quote.bubble.fill") }
+        ].compactMap { $0 }
+        appendSection(title: "Name", iconName: "person.text.rectangle.fill", fields: nameFields, to: &sections)
+        appendSection(title: "Phone Numbers", iconName: "phone.fill", fields: labeledPhoneNumbers, to: &sections)
+        appendSection(title: "Email Addresses", iconName: "envelope.fill", fields: labeledEmailAddresses, to: &sections)
+        appendSection(title: "Addresses", iconName: "mappin.and.ellipse", fields: labeledPostalAddresses, to: &sections)
+        let workFields = [
+            organizationName.trimmedNil.map { ContactDetailField(label: "Company", value: $0, iconName: "building.2.fill") },
+            jobTitle.trimmedNil.map { ContactDetailField(label: "Job Title", value: $0, iconName: "briefcase.fill") },
+            departmentName.trimmedNil.map { ContactDetailField(label: "Department", value: $0, iconName: "person.3.fill") }
+        ].compactMap { $0 }
+        appendSection(title: "Company / Job", iconName: "building.2.fill", fields: workFields, to: &sections)
+        appendSection(title: "Birthday", iconName: "gift.fill", fields: birthdayText.map { [ContactDetailField(label: "Birthday", value: $0, iconName: "gift.fill")] } ?? [], to: &sections)
+        appendSection(title: "Important Dates", iconName: "calendar.badge.clock", fields: importantDates, to: &sections)
+        appendSection(title: "Websites", iconName: "link", fields: websiteFields, to: &sections)
+        appendSection(title: "Social Profiles", iconName: "at", fields: socialProfileFields, to: &sections)
+        appendSection(title: "Contact Photo", iconName: "person.crop.circle.fill", fields: hasAvatar ? [ContactDetailField(label: "Photo", value: "Available", iconName: "person.crop.circle.fill")] : [], to: &sections)
+        appendSection(title: "Source", iconName: "tray.full.fill", fields: sourceAccount.map { [ContactDetailField(label: "Account", value: $0, iconName: "tray.full.fill")] } ?? [], to: &sections)
+        return sections
+    }
+
+    var mergeSections: [ContactDetailSection] {
+        detailSections.filter { $0.title != "Contact Photo" }
+    }
+
+    var conflictFields: [ContactDetailField] {
+        [
+            organizationName.trimmedNil.map { ContactDetailField(label: "Company", value: $0, iconName: "building.2.fill") },
+            jobTitle.trimmedNil.map { ContactDetailField(label: "Job Title", value: $0, iconName: "briefcase.fill") },
+            birthdayText.map { ContactDetailField(label: "Birthday", value: $0, iconName: "gift.fill") }
+        ].compactMap { $0 }
     }
 
     var badges: [String] {
@@ -572,6 +644,7 @@ nonisolated private struct ContactInfo: Hashable, Sendable {
         if emailAddresses.isEmpty { output.append("Missing Email") }
         if hasAvatar { output.append("Photo") }
         if !organizationName.isEmpty { output.append("Company") }
+        if !labeledPostalAddresses.isEmpty { output.append("Address") }
         return output
     }
 
@@ -580,9 +653,9 @@ nonisolated private struct ContactInfo: Hashable, Sendable {
         let phoneScore = phoneNumbers.isEmpty ? 0 : min(24, 16 + (phoneNumbers.count * 4))
         let emailScore = emailAddresses.isEmpty ? 0 : min(22, 14 + (emailAddresses.count * 4))
         let avatarScore = hasAvatar ? 8 : 0
-        let workScore = (!organizationName.isEmpty || !jobTitle.isEmpty) ? 8 : 0
-        let addressScore = min(8, postalAddressCount * 4)
-        let extendedScore = min(6, (websiteCount + socialProfileCount) * 2) + (birthdayText == nil ? 0 : 3)
+        let workScore = (!organizationName.isEmpty || !jobTitle.isEmpty || !departmentName.isEmpty) ? 8 : 0
+        let addressScore = min(8, labeledPostalAddresses.count * 4)
+        let extendedScore = min(6, (websiteFields.count + socialProfileFields.count) * 2) + (birthdayText == nil ? 0 : 3)
         return min(100, max(12, 22 + nameScore + phoneScore + emailScore + avatarScore + workScore + addressScore + extendedScore))
     }
 
@@ -593,7 +666,66 @@ nonisolated private struct ContactInfo: Hashable, Sendable {
         return false
     }
 
-    private static func birthdayText(from components: DateComponents?) -> String? {
+    private func appendSection(title: String, iconName: String, fields: [ContactDetailField], to sections: inout [ContactDetailSection]) {
+        guard !fields.isEmpty else { return }
+        sections.append(ContactDetailSection(title: title, iconName: iconName, fields: fields))
+    }
+
+    private static func phoneFields(from phoneNumbers: [CNLabeledValue<CNPhoneNumber>]) -> [ContactDetailField] {
+        phoneNumbers.map { value in
+            ContactDetailField(label: localizedLabel(value.label, fallback: "Phone"), value: value.value.stringValue, iconName: "phone.fill")
+        }
+    }
+
+    private static func emailFields(from emailAddresses: [CNLabeledValue<NSString>]) -> [ContactDetailField] {
+        emailAddresses.map { value in
+            ContactDetailField(label: localizedLabel(value.label, fallback: "Email"), value: String(value.value), iconName: "envelope.fill")
+        }
+    }
+
+    private static func addressFields(from addresses: [CNLabeledValue<CNPostalAddress>]) -> [ContactDetailField] {
+        addresses.compactMap { value in
+            let formatted = postalAddressText(value.value)
+            guard !formatted.isEmpty else { return nil }
+            return ContactDetailField(label: localizedLabel(value.label, fallback: "Address"), value: formatted, iconName: "mappin.and.ellipse")
+        }
+    }
+
+    private static func dateFields(from dates: [CNLabeledValue<NSDateComponents>]) -> [ContactDetailField] {
+        dates.compactMap { value in
+            guard let text = dateText(from: value.value as DateComponents) else { return nil }
+            return ContactDetailField(label: localizedLabel(value.label, fallback: "Date"), value: text, iconName: "calendar.badge.clock")
+        }
+    }
+
+    private static func websiteFields(from urls: [CNLabeledValue<NSString>]) -> [ContactDetailField] {
+        urls.map { value in
+            ContactDetailField(label: localizedLabel(value.label, fallback: "Website"), value: String(value.value), iconName: "link")
+        }
+    }
+
+    private static func socialFields(from profiles: [CNLabeledValue<CNSocialProfile>]) -> [ContactDetailField] {
+        profiles.map { value in
+            let service = value.value.service.trimmedNil ?? localizedLabel(value.label, fallback: "Social")
+            let username = value.value.username.trimmedNil ?? value.value.urlString.trimmedNil ?? "Profile"
+            return ContactDetailField(label: service, value: username, iconName: "at")
+        }
+    }
+
+    private static func localizedLabel(_ label: String?, fallback: String) -> String {
+        guard let label else { return fallback }
+        let localized = CNLabeledValue<NSString>.localizedString(forLabel: label)
+        return localized.trimmedNil ?? fallback
+    }
+
+    private static func postalAddressText(_ address: CNPostalAddress) -> String {
+        [address.street, address.city, address.state, address.postalCode, address.country]
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+    }
+
+    private static func dateText(from components: DateComponents?) -> String? {
         guard let components else { return nil }
         let month = components.month.map(String.init) ?? "--"
         let day = components.day.map(String.init) ?? "--"
@@ -615,8 +747,12 @@ nonisolated private extension String {
         self
             .unicodeScalars
             .map { scalar in
-                CharacterSet.alphanumerics.contains(scalar) ? String(scalar) : "-"
-            }
+                CharacterSet.alphanumerics.contains(scalar) ? String(scalar) : "-" }
             .joined()
+    }
+
+    var trimmedNil: String? {
+        let value = trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
     }
 }

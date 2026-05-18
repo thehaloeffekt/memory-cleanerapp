@@ -11,8 +11,9 @@ struct ReviewSheetView: View {
     @State private var selectedVideoIDs: Set<String>
     @State private var previewTile: PhotoTile?
     @State private var previewVideo: VideoCleanupItem?
+    @State private var activeContactMergePreview: ContactMergePreview?
+    @State private var activeBulkContactMergePreview: ContactBulkMergePreview?
     @State private var isPhotoGridPreparing: Bool = true
-    @State private var isShowingContactConfirmation: Bool = false
     @State private var isShowingVideoConfirmation: Bool = false
     @State private var isShowingSortSheet: Bool = false
     @State private var compressionLevel: VideoCompressionLevel = .balanced
@@ -150,15 +151,32 @@ struct ReviewSheetView: View {
                 .presentationDetents([.large])
                 .presentationContentInteraction(.scrolls)
             }
-            .alert("Review Merge", isPresented: $isShowingContactConfirmation) {
-                Button("Cancel", role: .cancel) { }
-                Button("Confirm Merge") {
-                    withAnimation(.snappy) {
-                        viewModel.completeReview(for: cluster)
+            .sheet(item: $activeContactMergePreview) { preview in
+                ContactMergePreviewSheetView(
+                    preview: preview,
+                    mode: .singleGroup,
+                    onConfirm: {
+                        activeContactMergePreview = nil
+                        markContactsMergedIfNeeded()
                     }
-                }
-            } message: {
-                Text("Memory Cleaner AI will preserve the recommended main contact in each duplicate group and merge \(selectedContactIDs.count) selected duplicate contacts. Unique phone numbers, emails, addresses, notes, websites, and profile details are preserved in the merge preview before changes are confirmed.")
+                )
+                .presentationDetents([.large])
+                .presentationContentInteraction(.scrolls)
+            }
+            .sheet(item: $activeBulkContactMergePreview) { bulkPreview in
+                ContactBulkMergePreviewSheetView(
+                    bulkPreview: bulkPreview,
+                    onReviewGroup: { preview in
+                        activeBulkContactMergePreview = nil
+                        activeContactMergePreview = preview
+                    },
+                    onConfirm: {
+                        activeBulkContactMergePreview = nil
+                        markContactsMergedIfNeeded()
+                    }
+                )
+                .presentationDetents([.large])
+                .presentationContentInteraction(.scrolls)
             }
         .alert("Review & Compress", isPresented: $isShowingVideoConfirmation) {
             Button("Cancel", role: .cancel) { }
@@ -852,7 +870,10 @@ struct ReviewSheetView: View {
             ForEach(Array(sortedContactGroups.enumerated()), id: \.element.id) { index, group in
                 ContactCleanupGroupView(
                     group: group,
-                    selectedContactIDs: $selectedContactIDs
+                    selectedContactIDs: $selectedContactIDs,
+                    onReviewMerge: { group in
+                        activeContactMergePreview = ContactMergePreview.make(for: group)
+                    }
                 )
                 .contentReveal(delay: min(0.16, Double(index) * 0.018))
             }
@@ -954,9 +975,9 @@ struct ReviewSheetView: View {
             }
 
             Button {
-                isShowingContactConfirmation = true
+                activeBulkContactMergePreview = ContactBulkMergePreview(previews: selectedContactMergePreviews)
             } label: {
-                Label("Review & Merge", systemImage: "person.2.fill")
+                Label("Review All Recommended Merges", systemImage: "person.2.fill")
                     .font(.headline.weight(.black))
                     .frame(maxWidth: .infinity)
                     .frame(height: 56)
@@ -1103,6 +1124,14 @@ struct ReviewSheetView: View {
         Set(cluster.contactGroups.flatMap { group in
             group.contacts.filter { !$0.isKeeper && !$0.isProtected }.map(\.id)
         })
+    }
+
+    private var selectedContactMergePreviews: [ContactMergePreview] {
+        sortedContactGroups.compactMap { group in
+            let selectedInGroup = selectedContactIDs.intersection(Set(group.contacts.map(\.id)))
+            guard !selectedInGroup.isEmpty else { return nil }
+            return ContactMergePreview.make(for: group, selectedContactIDs: selectedContactIDs)
+        }
     }
 
     private var contactsSummarySubtitle: String {
@@ -1292,7 +1321,8 @@ struct ReviewSheetView: View {
                     contacts: sortedContacts(group.contacts),
                     recommendedKeeperID: group.recommendedKeeperID,
                     suggestedAction: group.suggestedAction,
-                    confidence: group.confidence
+                    confidence: group.confidence,
+                    matchReason: group.matchReason
                 )
             }
             .sorted { lhs, rhs in
@@ -1457,8 +1487,14 @@ struct ReviewSheetView: View {
             return lhs.contacts.count == rhs.contacts.count ? lhs.confidence > rhs.confidence : lhs.contacts.count > rhs.contacts.count
         case .mostCompleteFirst:
             return contactCompletenessScore(lhs) == contactCompletenessScore(rhs) ? lhs.confidence > rhs.confidence : contactCompletenessScore(lhs) > contactCompletenessScore(rhs)
-        case .missingInformationFirst:
-            return missingContactInfoScore(lhs) == missingContactInfoScore(rhs) ? lhs.confidence > rhs.confidence : missingContactInfoScore(lhs) > missingContactInfoScore(rhs)
+        case .missingInformationFirst, .needsReview:
+            return missingContactInfoScore(lhs) == missingContactInfoScore(rhs) ? lhs.confidence < rhs.confidence : missingContactInfoScore(lhs) > missingContactInfoScore(rhs)
+        case .samePhoneNumber:
+            return contactMatchReasonScore(lhs, contains: "Number") == contactMatchReasonScore(rhs, contains: "Number") ? lhs.confidence > rhs.confidence : contactMatchReasonScore(lhs, contains: "Number") > contactMatchReasonScore(rhs, contains: "Number")
+        case .sameEmailAddress:
+            return contactMatchReasonScore(lhs, contains: "Email") == contactMatchReasonScore(rhs, contains: "Email") ? lhs.confidence > rhs.confidence : contactMatchReasonScore(lhs, contains: "Email") > contactMatchReasonScore(rhs, contains: "Email")
+        case .sourceAccount:
+            return contactSourceScore(lhs) == contactSourceScore(rhs) ? primaryContactName(lhs).localizedStandardCompare(primaryContactName(rhs)) == .orderedAscending : contactSourceScore(lhs) > contactSourceScore(rhs)
         case .selectedFirst:
             return selectedContactCount(lhs) == selectedContactCount(rhs) ? lhs.confidence > rhs.confidence : selectedContactCount(lhs) > selectedContactCount(rhs)
         default:
@@ -1557,7 +1593,9 @@ struct ReviewSheetView: View {
     private func primaryContactName(_ group: ContactCleanupGroup) -> String { group.contacts.first(where: \.isKeeper)?.displayName ?? group.contacts.first?.displayName ?? group.title }
     private func selectedContactCount(_ group: ContactCleanupGroup) -> Int { group.contacts.filter { selectedContactIDs.contains($0.id) }.count }
     private func contactCompletenessScore(_ group: ContactCleanupGroup) -> Int { group.contacts.map(\.qualityScore).max() ?? 0 }
-    private func missingContactInfoScore(_ group: ContactCleanupGroup) -> Int { group.contacts.filter { $0.phoneNumber == nil || $0.emailAddress == nil }.count }
+    private func missingContactInfoScore(_ group: ContactCleanupGroup) -> Int { group.contacts.filter { $0.phoneNumber == nil || $0.emailAddress == nil || !$0.conflictFields.isEmpty }.count }
+    private func contactMatchReasonScore(_ group: ContactCleanupGroup, contains term: String) -> Int { group.matchReason.localizedCaseInsensitiveContains(term) ? 1 : 0 }
+    private func contactSourceScore(_ group: ContactCleanupGroup) -> Int { group.contacts.filter { $0.sourceAccount != nil }.count }
 
     private func applySortOption(_ option: ReviewSortOption) {
         withAnimation(.smooth(duration: 0.22)) {
@@ -1607,6 +1645,13 @@ struct ReviewSheetView: View {
     private func openPhotoSettings() {
         guard let settingsURL = URL(string: UIApplication.openSettingsURLString) else { return }
         UIApplication.shared.open(settingsURL)
+    }
+
+    private func markContactsMergedIfNeeded() {
+        guard !selectedContactIDs.isEmpty else { return }
+        withAnimation(.snappy) {
+            viewModel.completeReview(for: cluster)
+        }
     }
 
     private func handleContactsPermissionAction() {
@@ -1738,48 +1783,85 @@ private struct SortReviewSheetView: View {
 private struct ContactCleanupGroupView: View {
     let group: ContactCleanupGroup
     @Binding var selectedContactIDs: Set<String>
+    let onReviewMerge: (ContactCleanupGroup) -> Void
+    @State private var expandedContactIDs: Set<String> = []
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 15) {
+            groupHeader
+
+            LazyVStack(spacing: 12) {
+                ForEach(group.contacts) { contact in
+                    ContactCleanupRowView(
+                        contact: contact,
+                        isSelected: selectedContactIDs.contains(contact.id),
+                        isExpanded: expandedContactIDs.contains(contact.id),
+                        onToggleSelection: { toggle(contact) },
+                        onToggleExpanded: { toggleExpanded(contact) }
+                    )
+                }
+            }
+
+            Button {
+                onReviewMerge(group)
+            } label: {
+                Label("Review & Merge This Group", systemImage: "person.2.fill")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.ink)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 26, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(AppPalette.primaryText.opacity(0.18), lineWidth: 1) }
+                    .shadow(color: AppPalette.acid.opacity(0.22), radius: 14, y: 8)
+            }
+            .buttonStyle(PremiumPressButtonStyle())
+            .accessibilityLabel("Review and merge this duplicate contact group")
+        }
+        .padding(16)
+        .background(AppPalette.elevatedBase.opacity(0.54), in: .rect(cornerRadius: 28, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .stroke(AppPalette.border.opacity(0.56), lineWidth: 1)
+        }
+        .shadow(color: AppPalette.background.opacity(0.42), radius: 14, y: 8)
+    }
+
+    private var groupHeader: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(group.title)
-                        .font(.system(.headline, weight: .black).width(.condensed))
+                        .font(.system(.title3, weight: .black).width(.condensed))
                         .foregroundStyle(AppPalette.primaryText)
                     Text(group.subtitle)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(AppPalette.mutedText)
+                        .lineSpacing(2)
                 }
-                Spacer()
-                Text(group.suggestedAction)
+                Spacer(minLength: 8)
+                Text(group.confidence.contactConfidenceLabelForReview)
                     .font(.caption2.weight(.black))
-                    .foregroundStyle(AppPalette.acid)
+                    .foregroundStyle(AppPalette.ink)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(AppPalette.elevatedBase.opacity(0.72), in: .capsule)
-                    .overlay { Capsule().stroke(AppPalette.brightStroke.opacity(0.58), lineWidth: 1) }
+                    .padding(.vertical, 7)
+                    .background(AppPalette.actionGradient, in: .capsule)
+                    .overlay { Capsule().stroke(AppPalette.primaryText.opacity(0.20), lineWidth: 1) }
             }
 
-            LazyVStack(spacing: 10) {
-                ForEach(group.contacts) { contact in
-                    Button {
-                        toggle(contact)
-                    } label: {
-                        ContactCleanupRowView(contact: contact, isSelected: selectedContactIDs.contains(contact.id))
-                    }
-                    .buttonStyle(PremiumPressButtonStyle())
-                    .disabled(contact.isKeeper || contact.isProtected)
-                    .accessibilityLabel(contact.isKeeper ? "Recommended main contact" : "Toggle duplicate contact merge action")
-                }
+            HStack(spacing: 8) {
+                Label("Match reason: \(group.matchReason)", systemImage: "link.badge.plus")
+                Text("•")
+                Text("\(group.contacts.count) cards shown")
             }
+            .font(.caption.weight(.black))
+            .foregroundStyle(AppPalette.secondaryText)
+            .lineLimit(2)
+
+            Text("Expand each card to compare every available phone, email, address, work field, birthday, website, and social profile before merging.")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(AppPalette.mutedText)
+                .lineSpacing(2)
         }
-        .padding(15)
-        .background(AppPalette.elevatedBase.opacity(0.54), in: .rect(cornerRadius: 26, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .stroke(AppPalette.border.opacity(0.56), lineWidth: 1)
-        }
-        .shadow(color: AppPalette.background.opacity(0.42), radius: 14, y: 8)
     }
 
     private func toggle(_ contact: ContactCleanupItem) {
@@ -1792,115 +1874,149 @@ private struct ContactCleanupGroupView: View {
             }
         }
     }
+
+    private func toggleExpanded(_ contact: ContactCleanupItem) {
+        withAnimation(.snappy(duration: 0.22)) {
+            if expandedContactIDs.contains(contact.id) {
+                expandedContactIDs.remove(contact.id)
+            } else {
+                expandedContactIDs.insert(contact.id)
+            }
+        }
+    }
 }
 
 private struct ContactCleanupRowView: View {
     let contact: ContactCleanupItem
     let isSelected: Bool
+    let isExpanded: Bool
+    let onToggleSelection: () -> Void
+    let onToggleExpanded: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            avatar
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                avatar
 
-            VStack(alignment: .leading, spacing: 7) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .top, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(contact.displayName)
+                                .font(.headline.weight(.black))
+                                .foregroundStyle(AppPalette.primaryText)
+                                .lineLimit(2)
+                            Text(contact.isKeeper ? "Recommended primary contact" : contact.cleanupAction)
+                                .font(.caption.weight(.black))
+                                .foregroundStyle(contact.isKeeper ? AppPalette.acid : AppPalette.secondaryText)
+                        }
+                        Spacer(minLength: 4)
+                        if !contact.isKeeper {
+                            Button {
+                                onToggleSelection()
+                            } label: {
+                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                    .font(.title2.weight(.black))
+                                    .foregroundStyle(isSelected ? AppPalette.acid : AppPalette.secondaryText)
+                                    .symbolEffect(.pulse, value: isSelected)
+                                    .frame(width: 44, height: 44)
+                                    .background(AppPalette.background.opacity(0.56), in: .circle)
+                                    .overlay { Circle().stroke(isSelected ? AppPalette.acid.opacity(0.75) : AppPalette.border.opacity(0.62), lineWidth: 1) }
+                                    .shadow(color: isSelected ? AppPalette.acid.opacity(0.42) : .black.opacity(0.22), radius: 8, y: 5)
+                            }
+                            .buttonStyle(PremiumPressButtonStyle())
+                            .accessibilityLabel(isSelected ? "Deselect contact for merge" : "Select contact for merge")
+                        }
+                    }
+
+                    compactFacts
+                    badgeRow
+                }
+            }
+
+            Button {
+                onToggleExpanded()
+            } label: {
                 HStack(spacing: 8) {
-                    Text(contact.displayName)
-                        .font(.headline.weight(.black))
-                        .foregroundStyle(AppPalette.primaryText)
-                        .lineLimit(1)
-                    if contact.isKeeper {
-                        Text("Recommended Main Contact")
-                            .font(.system(size: 10, weight: .black, design: .rounded))
-                            .foregroundStyle(AppPalette.ink)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .background(AppPalette.actionGradient, in: .capsule)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 3) {
-                    if let phoneNumber = contact.phoneNumber {
-                        Label(phoneNumber, systemImage: "phone.fill")
-                    }
-                    if let emailAddress = contact.emailAddress {
-                        Label(emailAddress, systemImage: "envelope.fill")
-                    }
-                    if let organization = contact.organization {
-                        Label(organization, systemImage: "building.2.fill")
-                    }
-                    if contact.phoneNumber == nil && contact.emailAddress == nil && contact.organization == nil {
-                        Label(contact.cleanupAction, systemImage: "arrow.triangle.merge")
-                    }
-                }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(AppPalette.mutedText)
-                .lineLimit(1)
-
-                if !contact.detailFields.isEmpty {
-                    Text(contact.detailFields.prefix(4).joined(separator: " • "))
+                    Image(systemName: isExpanded ? "chevron.up.circle.fill" : "chevron.down.circle.fill")
+                        .font(.caption.weight(.black))
+                    Text(isExpanded ? "Hide Details" : "View Details")
+                        .font(.caption.weight(.black))
+                    Spacer()
+                    Text("\(contact.detailSections.reduce(0) { $0 + $1.fields.count }) fields")
                         .font(.caption2.weight(.black))
                         .foregroundStyle(AppPalette.secondaryText)
-                        .lineLimit(1)
                 }
-
-                if contact.isKeeper && !contact.mergePreviewFields.isEmpty {
-                    Text("Merge preview keeps: \(contact.mergePreviewFields.prefix(3).joined(separator: " • "))")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(AppPalette.acid)
-                        .lineLimit(2)
-                }
-
-                badgeRow
+                .foregroundStyle(AppPalette.acid)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isExpanded ? "Hide contact details" : "View all contact details")
 
-            Spacer(minLength: 4)
-
-            if !contact.isKeeper {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.title3.weight(.black))
-                    .foregroundStyle(isSelected ? AppPalette.acid : AppPalette.secondaryText)
-                    .symbolEffect(.pulse, value: isSelected)
-                    .shadow(color: isSelected ? AppPalette.acid.opacity(0.50) : AppPalette.background.opacity(0.40), radius: 8)
+            if isExpanded {
+                ContactDetailSectionsView(sections: contact.detailSections)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(13)
-        .background(contact.isKeeper ? AppPalette.acid.opacity(0.12) : AppPalette.background.opacity(0.50), in: .rect(cornerRadius: 22, style: .continuous))
+        .padding(14)
+        .background(contact.isKeeper ? AppPalette.acid.opacity(0.12) : AppPalette.background.opacity(0.50), in: .rect(cornerRadius: 24, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .stroke(contact.isKeeper ? AppPalette.acid : (isSelected ? AppPalette.acid : AppPalette.border.opacity(0.54)), lineWidth: (isSelected || contact.isKeeper) ? 2 : 1)
         }
         .shadow(color: (isSelected || contact.isKeeper) ? AppPalette.acid.opacity(0.17) : .black.opacity(0.22), radius: (isSelected || contact.isKeeper) ? 14 : 8, y: 6)
         .scaleEffect(isSelected ? 1.006 : 1)
-        .contentShape(.rect(cornerRadius: 22, style: .continuous))
         .animation(.snappy(duration: 0.18), value: isSelected)
+        .animation(.snappy(duration: 0.22), value: isExpanded)
     }
 
     private var avatar: some View {
-        ZStack {
+        ZStack(alignment: .bottomTrailing) {
             Circle()
                 .fill(contact.isKeeper ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.acid.opacity(0.22), AppPalette.elevatedBase.opacity(0.88)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: 50, height: 50)
+                .frame(width: 54, height: 54)
                 .overlay { Circle().stroke(AppPalette.brightStroke.opacity(contact.isKeeper ? 0.90 : 0.52), lineWidth: 1) }
                 .shadow(color: AppPalette.acid.opacity(contact.isKeeper ? 0.28 : 0.10), radius: 12, y: 6)
             Text(contact.initials)
                 .font(.headline.weight(.black))
                 .foregroundStyle(contact.isKeeper ? AppPalette.ink : AppPalette.primaryText)
+                .frame(width: 54, height: 54)
+            if contact.contactPhotoAvailable {
+                Image(systemName: "photo.fill")
+                    .font(.system(size: 9, weight: .black))
+                    .foregroundStyle(AppPalette.ink)
+                    .frame(width: 18, height: 18)
+                    .background(AppPalette.actionGradient, in: .circle)
+            }
         }
+    }
+
+    private var compactFacts: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let phoneNumber = contact.phoneNumber {
+                Label(phoneNumber, systemImage: "phone.fill")
+            }
+            if let emailAddress = contact.emailAddress {
+                Label(emailAddress, systemImage: "envelope.fill")
+            }
+            if let organization = contact.organization {
+                Label(organization, systemImage: "building.2.fill")
+            }
+            if contact.phoneNumber == nil && contact.emailAddress == nil && contact.organization == nil {
+                Label("No phone, email, or company on this card", systemImage: "exclamationmark.triangle.fill")
+            }
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(AppPalette.mutedText)
+        .lineLimit(2)
     }
 
     @ViewBuilder
     private var badgeRow: some View {
         if !contact.badges.isEmpty {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 5) {
-                    ForEach(Array(contact.badges.prefix(3)), id: \.self) { badge in
-                        badgeView(badge)
-                    }
-                }
-                HStack(spacing: 5) {
-                    ForEach(Array(contact.badges.prefix(2)), id: \.self) { badge in
-                        badgeView(badge)
-                    }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 5)], alignment: .leading, spacing: 5) {
+                ForEach(Array(contact.badges.prefix(5)), id: \.self) { badge in
+                    badgeView(badge)
                 }
             }
         }
@@ -1909,11 +2025,463 @@ private struct ContactCleanupRowView: View {
     private func badgeView(_ badge: String) -> some View {
         Text(badge)
             .font(.system(size: 9, weight: .black, design: .rounded))
-            .foregroundStyle(AppPalette.primaryText)
-            .padding(.horizontal, 6)
+            .foregroundStyle(badge.localizedCaseInsensitiveContains("Recommended") ? AppPalette.ink : AppPalette.primaryText)
+            .lineLimit(1)
+            .padding(.horizontal, 7)
             .padding(.vertical, 4)
-            .background(AppPalette.background.opacity(0.76), in: .capsule)
+            .background(badge.localizedCaseInsensitiveContains("Recommended") ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.background.opacity(0.76), AppPalette.background.opacity(0.76)], startPoint: .topLeading, endPoint: .bottomTrailing), in: .capsule)
             .overlay { Capsule().stroke(AppPalette.border.opacity(0.48), lineWidth: 1) }
+    }
+}
+
+private struct ContactDetailSectionsView: View {
+    let sections: [ContactDetailSection]
+
+    var body: some View {
+        if sections.isEmpty {
+            Text("No additional fields are available for this contact.")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(AppPalette.secondaryText)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(AppPalette.background.opacity(0.46), in: .rect(cornerRadius: 18, style: .continuous))
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(sections) { section in
+                    ContactDetailSectionView(section: section)
+                }
+            }
+        }
+    }
+}
+
+private struct ContactDetailSectionView: View {
+    let section: ContactDetailSection
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(section.title, systemImage: section.iconName)
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(section.fields) { field in
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(field.label)
+                            .font(.caption2.weight(.black))
+                            .foregroundStyle(AppPalette.secondaryText)
+                            .frame(width: 86, alignment: .leading)
+                        Text(field.value)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppPalette.primaryText)
+                            .multilineTextAlignment(.leading)
+                            .textSelection(.enabled)
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(AppPalette.background.opacity(0.44), in: .rect(cornerRadius: 18, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(AppPalette.border.opacity(0.42), lineWidth: 1) }
+    }
+}
+
+private enum ContactMergePreviewMode: Sendable {
+    case singleGroup
+    case bulkGroup
+}
+
+private struct ContactMergePreviewSheetView: View {
+    let preview: ContactMergePreview
+    let mode: ContactMergePreviewMode
+    let onConfirm: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [AppPalette.secondaryBackground, AppPalette.background, .black], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    header
+                    preservationCard
+                    finalContactCard
+
+                    if preview.hasConflicts {
+                        conflictCard
+                    }
+
+                    sourceContactsCard
+                    cautionCard
+                    actionButtons
+                }
+                .padding(20)
+                .padding(.bottom, 18)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .tint(AppPalette.acid)
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 14) {
+            ZStack {
+                Circle()
+                    .fill(AppPalette.actionGradient)
+                    .frame(width: 62, height: 62)
+                    .shadow(color: AppPalette.acid.opacity(0.30), radius: 18, y: 8)
+                Text(preview.primaryInitials)
+                    .font(.title3.weight(.black))
+                    .foregroundStyle(AppPalette.ink)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Merge Preview")
+                    .font(.system(.title2, weight: .black).width(.compressed))
+                    .foregroundStyle(AppPalette.primaryText)
+                Text("Final merged contact: \(preview.primaryName)")
+                    .font(.subheadline.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+                Text("\(preview.selectedContactCount) of \(preview.contactCount) contacts included • \(preview.confidenceLabel) • \(preview.matchReason)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineSpacing(2)
+            }
+
+            Spacer(minLength: 8)
+
+            Button("Close") { dismiss() }
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+                .frame(minHeight: 44)
+        }
+        .padding(18)
+        .background(alignment: .topTrailing) {
+            Circle()
+                .fill(AppPalette.acid.opacity(0.18))
+                .frame(width: 150, height: 150)
+                .blur(radius: 32)
+                .offset(x: 58, y: -76)
+        }
+        .memoryCard(cornerRadius: 30)
+    }
+
+    private var preservationCard: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "checkmark.shield.fill")
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.ink)
+                .frame(width: 44, height: 44)
+                .background(AppPalette.actionGradient, in: .circle)
+                .shadow(color: AppPalette.acid.opacity(0.24), radius: 12, y: 7)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("No Information Will Be Deleted")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                Text("Unique phone numbers, emails, addresses, birthdays, company fields, websites, and social profiles are preserved. Exact duplicate field values are collapsed only in this preview.")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineSpacing(2)
+            }
+        }
+        .padding(16)
+        .memoryCard(cornerRadius: 24)
+    }
+
+    private var finalContactCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Final Merged Contact")
+                        .font(.system(.title3, weight: .black).width(.compressed))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Text("\(preview.uniqueFieldCount) unique fields preserved")
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(AppPalette.acid)
+                }
+                Spacer()
+                Text(preview.primaryName)
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.ink)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(AppPalette.actionGradient, in: .capsule)
+            }
+
+            ContactDetailSectionsView(sections: preview.mergedSections)
+        }
+        .padding(16)
+        .memoryCard(cornerRadius: 28)
+    }
+
+    private var conflictCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Conflicts Need Review", systemImage: "exclamationmark.triangle.fill")
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+            Text("When fields conflict, Memory Cleaner AI keeps the primary value visible and preserves other values in the merge review instead of silently discarding them.")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(AppPalette.mutedText)
+                .lineSpacing(2)
+            ContactDetailSectionsView(sections: preview.conflictSections)
+        }
+        .padding(16)
+        .memoryCard(cornerRadius: 26)
+    }
+
+    private var sourceContactsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Source Contacts")
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.primaryText)
+            Text("These are the contact cards that will be combined into the final merged contact.")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(AppPalette.mutedText)
+            ForEach(preview.sourceContacts) { contact in
+                HStack(spacing: 10) {
+                    Text(contact.initials)
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(contact.isKeeper ? AppPalette.ink : AppPalette.primaryText)
+                        .frame(width: 34, height: 34)
+                        .background(contact.isKeeper ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.elevatedBase, AppPalette.background], startPoint: .topLeading, endPoint: .bottomTrailing), in: .circle)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(contact.displayName)
+                            .font(.caption.weight(.black))
+                            .foregroundStyle(AppPalette.primaryText)
+                        Text(contact.detailFields.isEmpty ? "No extra fields" : contact.detailFields.joined(separator: " • "))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(AppPalette.secondaryText)
+                            .lineLimit(2)
+                    }
+                    Spacer()
+                    if contact.isKeeper {
+                        Text("Primary")
+                            .font(.system(size: 9, weight: .black, design: .rounded))
+                            .foregroundStyle(AppPalette.ink)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(AppPalette.actionGradient, in: .capsule)
+                    }
+                }
+                .padding(10)
+                .background(AppPalette.background.opacity(0.46), in: .rect(cornerRadius: 17, style: .continuous))
+            }
+        }
+        .padding(16)
+        .memoryCard(cornerRadius: 26)
+    }
+
+    private var cautionCard: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "icloud.and.arrow.up.fill")
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+            Text("Please review carefully. Contact changes may sync across iCloud, Gmail, Outlook, Exchange, or other connected accounts. Nothing is merged until you confirm.")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(AppPalette.secondaryText)
+                .lineSpacing(2)
+        }
+        .padding(14)
+        .background(AppPalette.elevatedBase.opacity(0.48), in: .rect(cornerRadius: 22, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(AppPalette.border.opacity(0.48), lineWidth: 1) }
+    }
+
+    private var actionButtons: some View {
+        VStack(spacing: 10) {
+            Button {
+                dismiss()
+                onConfirm()
+            } label: {
+                Label(mode == .singleGroup ? "Confirm Merge" : "Confirm This Merge", systemImage: "checkmark.seal.fill")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.ink)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 56)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 28, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(AppPalette.primaryText.opacity(0.20), lineWidth: 1) }
+                    .shadow(color: AppPalette.acid.opacity(0.26), radius: 18, y: 10)
+            }
+            .buttonStyle(PremiumPressButtonStyle())
+
+            Button("Edit Selection") {
+                dismiss()
+            }
+            .font(.footnote.weight(.black))
+            .foregroundStyle(AppPalette.acid)
+            .frame(minHeight: 44)
+        }
+    }
+}
+
+private struct ContactBulkMergePreviewSheetView: View {
+    let bulkPreview: ContactBulkMergePreview
+    let onReviewGroup: (ContactMergePreview) -> Void
+    let onConfirm: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [AppPalette.secondaryBackground, AppPalette.background, .black], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    header
+                    summaryCard
+                    mergeList
+                    safetyCard
+                    actionButtons
+                }
+                .padding(20)
+                .padding(.bottom, 18)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .tint(AppPalette.acid)
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "person.2.badge.gearshape.fill")
+                .font(.system(size: 30, weight: .black))
+                .foregroundStyle(AppPalette.ink)
+                .frame(width: 58, height: 58)
+                .background(AppPalette.actionGradient, in: .circle)
+                .shadow(color: AppPalette.acid.opacity(0.28), radius: 18, y: 8)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Review All Recommended Merges")
+                    .font(.system(.title2, weight: .black).width(.compressed))
+                    .foregroundStyle(AppPalette.primaryText)
+                Text("Review each duplicate group before confirming bulk merge.")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineSpacing(2)
+            }
+            Spacer(minLength: 8)
+            Button("Close") { dismiss() }
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+                .frame(minHeight: 44)
+        }
+        .padding(18)
+        .memoryCard(cornerRadius: 30)
+    }
+
+    private var summaryCard: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
+            bulkMetric("Groups", value: "\(bulkPreview.groupCount)")
+            bulkMetric("Contacts", value: "\(bulkPreview.sourceContactCount)")
+            bulkMetric("Fields Preserved", value: "\(bulkPreview.uniqueFieldCount)")
+        }
+        .padding(16)
+        .memoryCard(cornerRadius: 26)
+    }
+
+    private var mergeList: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Selected Merge Groups")
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.primaryText)
+            ForEach(bulkPreview.previews) { preview in
+                Button {
+                    onReviewGroup(preview)
+                } label: {
+                    HStack(spacing: 12) {
+                        Text(preview.primaryInitials)
+                            .font(.caption.weight(.black))
+                            .foregroundStyle(AppPalette.ink)
+                            .frame(width: 40, height: 40)
+                            .background(AppPalette.actionGradient, in: .circle)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(preview.primaryName)
+                                .font(.headline.weight(.black))
+                                .foregroundStyle(AppPalette.primaryText)
+                            Text("\(preview.selectedContactCount) contacts • \(preview.uniqueFieldCount) fields preserved • \(preview.matchReason)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AppPalette.mutedText)
+                                .lineLimit(2)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.black))
+                            .foregroundStyle(AppPalette.acid)
+                    }
+                    .padding(13)
+                    .background(AppPalette.background.opacity(0.50), in: .rect(cornerRadius: 20, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(AppPalette.border.opacity(0.52), lineWidth: 1) }
+                }
+                .buttonStyle(PremiumPressButtonStyle())
+                .accessibilityLabel("Review merge preview for \(preview.primaryName)")
+            }
+        }
+        .padding(16)
+        .memoryCard(cornerRadius: 26)
+    }
+
+    private var safetyCard: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "checkmark.shield.fill")
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.ink)
+                .frame(width: 44, height: 44)
+                .background(AppPalette.actionGradient, in: .circle)
+            Text("Bulk merge still requires confirmation. Unique values are preserved for every selected group, and exact duplicate field entries are the only values collapsed.")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(AppPalette.mutedText)
+                .lineSpacing(2)
+        }
+        .padding(16)
+        .memoryCard(cornerRadius: 24)
+    }
+
+    private var actionButtons: some View {
+        VStack(spacing: 10) {
+            Button {
+                dismiss()
+                onConfirm()
+            } label: {
+                Label("Confirm Selected Merges", systemImage: "checkmark.seal.fill")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.ink)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 56)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 28, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(AppPalette.primaryText.opacity(0.20), lineWidth: 1) }
+                    .shadow(color: AppPalette.acid.opacity(0.26), radius: 18, y: 10)
+            }
+            .buttonStyle(PremiumPressButtonStyle())
+
+            Button("Cancel") { dismiss() }
+                .font(.footnote.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+                .frame(minHeight: 44)
+        }
+    }
+
+    private func bulkMetric(_ title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(value)
+                .font(.system(.headline, weight: .black).width(.condensed))
+                .foregroundStyle(AppPalette.primaryText)
+            Text(title)
+                .font(.caption2.weight(.black))
+                .foregroundStyle(AppPalette.mutedText)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .premiumGlassControl(cornerRadius: 17)
+    }
+}
+
+private extension Double {
+    var contactConfidenceLabelForReview: String {
+        if self >= 0.96 { return "High Match" }
+        if self >= 0.90 { return "Strong Match" }
+        if self >= 0.82 { return "Needs Review" }
+        return "Manual Review"
     }
 }
 
