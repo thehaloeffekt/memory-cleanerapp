@@ -516,35 +516,37 @@ final class CleanerViewModel {
         pulseSeed += 1
     }
 
-    func recordCompressedVideos(_ videos: [VideoCleanupItem], compressionLevel: VideoCompressionLevel, moveOriginalToRecentlyDeleted: Bool) {
-        let newRecords = videos.map { video in
-            let compressedSize = estimatedCompressedSizeMB(for: video, level: compressionLevel)
-            let compressedResolution = video.resolutionLabel.localizedCaseInsensitiveContains("4K") ? "1080p" : video.resolutionLabel
-            return CompressedVideoRecord(
-                id: "compressed-\(video.id)-\(Int(Date().timeIntervalSince1970))",
-                originalAssetIdentifier: video.assetIdentifier,
-                compressedAssetIdentifier: video.assetIdentifier,
-                displayTitle: video.displayTitle,
-                durationText: video.durationText,
-                originalRecordedDateText: video.recordedDateText,
+    func recordCompressedVideos(_ results: [SavedCompressedVideoResult], moveOriginalToRecentlyDeleted: Bool) {
+        let newRecords = results.map { result in
+            CompressedVideoRecord(
+                id: result.id,
+                originalAssetIdentifier: result.originalVideo.assetIdentifier,
+                compressedAssetIdentifier: result.compressedAssetIdentifier,
+                displayTitle: result.originalVideo.displayTitle,
+                durationText: result.originalVideo.durationText,
+                originalRecordedDateText: result.originalVideo.recordedDateText,
                 compressedDate: Date(),
-                originalSizeMB: video.originalSizeMB,
-                compressedSizeMB: compressedSize,
-                storageSavedMB: max(0, video.originalSizeMB - compressedSize),
-                originalResolution: video.resolutionLabel,
-                compressedResolution: compressedResolution,
-                originalFrameRate: video.frameRateLabel,
-                compressedFrameRate: video.frameRateLabel,
+                originalSizeMB: result.originalVideo.originalSizeMB,
+                compressedSizeMB: result.compressedSizeMB,
+                storageSavedMB: result.storageSavedMB,
+                originalResolution: result.originalVideo.resolutionLabel,
+                compressedResolution: result.compressedResolution,
+                originalFrameRate: result.originalVideo.frameRateLabel,
+                compressedFrameRate: result.compressedFrameRate,
                 originalStillAvailable: !moveOriginalToRecentlyDeleted,
                 originalMovedToRecentlyDeleted: moveOriginalToRecentlyDeleted
             )
         }
 
-        for record in newRecords where !compressedVideoRecords.contains(where: { $0.originalAssetIdentifier == record.originalAssetIdentifier && $0.compressedSizeMB == record.compressedSizeMB }) {
+        for record in newRecords where !compressedVideoRecords.contains(where: { $0.originalAssetIdentifier == record.originalAssetIdentifier && $0.compressedAssetIdentifier == record.compressedAssetIdentifier }) {
             compressedVideoRecords.append(record)
         }
         persistCompressedVideoRecords()
         pulseSeed += 1
+    }
+
+    func recordCompressedVideoResult(_ result: SavedCompressedVideoResult, moveOriginalToRecentlyDeleted: Bool) {
+        recordCompressedVideos([result], moveOriginalToRecentlyDeleted: moveOriginalToRecentlyDeleted)
     }
 
     func removeCompressedVideoRecord(_ record: CompressedVideoRecord) {
@@ -553,9 +555,30 @@ final class CleanerViewModel {
         pulseSeed += 1
     }
 
-    private func estimatedCompressedSizeMB(for video: VideoCleanupItem, level: VideoCompressionLevel) -> Int {
-        let resolutionBoost = video.badges.contains("4K Video") ? 0.82 : 1.0
-        return max(1, Int((Double(video.originalSizeMB) * level.ratio * resolutionBoost).rounded()))
+    func markCompressedOriginalMovedToRecentlyDeleted(originalAssetIdentifier: String) {
+        compressedVideoRecords = compressedVideoRecords.map { record in
+            guard record.originalAssetIdentifier == originalAssetIdentifier else { return record }
+            return CompressedVideoRecord(
+                id: record.id,
+                originalAssetIdentifier: record.originalAssetIdentifier,
+                compressedAssetIdentifier: record.compressedAssetIdentifier,
+                displayTitle: record.displayTitle,
+                durationText: record.durationText,
+                originalRecordedDateText: record.originalRecordedDateText,
+                compressedDate: record.compressedDate,
+                originalSizeMB: record.originalSizeMB,
+                compressedSizeMB: record.compressedSizeMB,
+                storageSavedMB: record.storageSavedMB,
+                originalResolution: record.originalResolution,
+                compressedResolution: record.compressedResolution,
+                originalFrameRate: record.originalFrameRate,
+                compressedFrameRate: record.compressedFrameRate,
+                originalStillAvailable: false,
+                originalMovedToRecentlyDeleted: true
+            )
+        }
+        persistCompressedVideoRecords()
+        pulseSeed += 1
     }
 
     private func loadCachedScanResults() {

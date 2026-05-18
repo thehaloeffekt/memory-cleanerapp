@@ -18,6 +18,8 @@ struct ReviewSheetView: View {
     @State private var activeBulkContactMergePreview: ContactBulkMergePreview?
     @State private var isPhotoGridPreparing: Bool = true
     @State private var isShowingVideoCompressionPreview: Bool = false
+    @State private var isCompressingBatchVideos: Bool = false
+    @State private var compressionErrorMessage: String?
     @State private var isShowingSortSheet: Bool = false
     @State private var isShowingRecentlyDeletedGuide: Bool = false
     @State private var pendingDeleteRequest: MediaDeletionRequest?
@@ -96,17 +98,18 @@ struct ReviewSheetView: View {
                 .presentationDetents([.large])
                 .presentationContentInteraction(.scrolls)
             }
-            .sheet(item: $previewVideo) { video in
-                VideoPreviewSheetView(
+            .fullScreenCover(item: $previewVideo) { video in
+                VideoDetailsView(
                     video: video,
+                    viewModel: viewModel,
                     isSelected: selectedVideoIDs.contains(video.id),
-                    compressedSizeMB: compressedSizeMB(for: video),
-                    savingsMB: max(0, video.originalSizeMB - compressedSizeMB(for: video)),
-                    compressionLevel: compressionLevel,
-                    onToggleSelection: { toggle(video) }
+                    initialCompressionLevel: compressionLevel,
+                    onClose: { previewVideo = nil },
+                    onToggleSelection: { toggle(video) },
+                    onCompressionSaved: { result, moveOriginalToRecentlyDeleted in
+                        viewModel.recordCompressedVideoResult(result, moveOriginalToRecentlyDeleted: moveOriginalToRecentlyDeleted)
+                    }
                 )
-                .presentationDetents([.large])
-                .presentationContentInteraction(.scrolls)
             }
             .sheet(item: $activeContactMergePreview) { preview in
                 ContactMergePreviewSheetView(
@@ -140,6 +143,7 @@ struct ReviewSheetView: View {
                 videos: selectedVideos,
                 compressionLevel: compressionLevel,
                 compressedSizeProvider: compressedSizeMB(for:),
+                isCompressing: isCompressingBatchVideos,
                 onKeepBoth: {
                     completeVideoCompression(moveOriginalToRecentlyDeleted: false)
                 },
@@ -173,6 +177,19 @@ struct ReviewSheetView: View {
             RecentlyDeletedGuideSheet(onOpenPhotos: openPhotosApp)
                 .presentationDetents([.medium, .large])
                 .presentationContentInteraction(.scrolls)
+        }
+        .alert(
+            "Compression Failed",
+            isPresented: Binding(
+                get: { compressionErrorMessage != nil },
+                set: { newValue in
+                    if !newValue { compressionErrorMessage = nil }
+                }
+            )
+        ) {
+            Button("OK", role: .cancel) { compressionErrorMessage = nil }
+        } message: {
+            Text(compressionErrorMessage ?? "Please try again.")
         }
         .alert(
             "Some Photos Were Skipped",
@@ -768,6 +785,7 @@ struct ReviewSheetView: View {
                 VideoCleanupGroupView(
                     group: group,
                     selectedVideoIDs: $selectedVideoIDs,
+                    compressedOriginalIDs: compressedOriginalVideoIDs,
                     compressionLevel: compressionLevel,
                     previewVideo: $previewVideo
                 )
@@ -1399,6 +1417,10 @@ struct ReviewSheetView: View {
 
     private var selectedVideos: [VideoCleanupItem] {
         uniqueVideos.filter { selectedVideoIDs.contains($0.id) }
+    }
+
+    private var compressedOriginalVideoIDs: Set<String> {
+        Set(viewModel.compressedVideoRecords.map(\.originalAssetIdentifier))
     }
 
     private var selectedOriginalVideoMB: Int {
@@ -2066,8 +2088,7 @@ struct ReviewSheetView: View {
     }
 
     private func compressedSizeMB(for video: VideoCleanupItem) -> Int {
-        let resolutionBoost = video.badges.contains("4K Video") ? 0.82 : 1.0
-        return max(1, Int((Double(video.originalSizeMB) * compressionLevel.ratio * resolutionBoost).rounded()))
+        VideoCompressionService.estimatedCompressedSizeMB(for: video, level: compressionLevel)
     }
 
     private func toggle(_ video: VideoCleanupItem) {
@@ -2105,17 +2126,37 @@ struct ReviewSheetView: View {
 
     private func completeVideoCompression(moveOriginalToRecentlyDeleted: Bool) {
         let videos = selectedVideos
-        guard !videos.isEmpty else { return }
-        isShowingVideoCompressionPreview = false
-        viewModel.recordCompressedVideos(videos, compressionLevel: compressionLevel, moveOriginalToRecentlyDeleted: moveOriginalToRecentlyDeleted)
-        cleanupCompletionNotice = MediaCleanupCompletionNotice(
-            title: moveOriginalToRecentlyDeleted ? "Compressed Copy Kept" : "Compressed Copies Ready",
-            itemCount: videos.count,
-            storageMB: selectedVideoSavingsMB,
-            message: moveOriginalToRecentlyDeleted ? "Compressed copies were recorded for review. Originals are treated as moved to Recently Deleted only after you explicitly choose that option, and storage may not fully update until Photos refreshes or Recently Deleted is emptied." : "Compressed copies were recorded for review. Originals are still kept so you can compare quality before deleting anything.",
-            kind: .videoCompression,
-            shouldCompleteReview: true
-        )
+        guard !videos.isEmpty, !isCompressingBatchVideos else { return }
+        isCompressingBatchVideos = true
+        compressionErrorMessage = nil
+
+        Task {
+            do {
+                var results: [SavedCompressedVideoResult] = []
+                for video in videos {
+                    let result = try await VideoCompressionService.compressAndSave(video: video, level: compressionLevel)
+                    if moveOriginalToRecentlyDeleted {
+                        try await VideoCompressionService.moveOriginalToRecentlyDeleted(video: video)
+                    }
+                    results.append(result)
+                }
+
+                viewModel.recordCompressedVideos(results, moveOriginalToRecentlyDeleted: moveOriginalToRecentlyDeleted)
+                isCompressingBatchVideos = false
+                isShowingVideoCompressionPreview = false
+                cleanupCompletionNotice = MediaCleanupCompletionNotice(
+                    title: "Compression Complete",
+                    itemCount: results.count,
+                    storageMB: results.reduce(0) { $0 + $1.storageSavedMB },
+                    message: moveOriginalToRecentlyDeleted ? "Compressed videos were saved to your Photos library. The original high-quality videos were moved to Apple Photos > Recently Deleted only after the compressed copies were saved." : "Compressed videos were saved to your Photos library. Originals are still kept so you can compare quality before deleting anything.",
+                    kind: .videoCompression,
+                    shouldCompleteReview: true
+                )
+            } catch {
+                isCompressingBatchVideos = false
+                compressionErrorMessage = error.localizedDescription
+            }
+        }
     }
 
     private func finishCleanupCompletion(_ notice: MediaCleanupCompletionNotice) {
@@ -3036,54 +3077,58 @@ private struct SimilarPhotoGroupView: View {
 private struct VideoCleanupGroupView: View {
     let group: VideoCleanupGroup
     @Binding var selectedVideoIDs: Set<String>
+    let compressedOriginalIDs: Set<String>
     let compressionLevel: VideoCompressionLevel
     @Binding var previewVideo: VideoCleanupItem?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(group.title)
-                        .font(.system(.headline, weight: .black).width(.condensed))
-                        .foregroundStyle(AppPalette.primaryText)
-                    Text(group.subtitle)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(AppPalette.mutedText)
-                }
-                Spacer()
-                Text(group.suggestedAction)
-                    .font(.caption2.weight(.black))
-                    .foregroundStyle(AppPalette.acid)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(AppPalette.elevatedBase.opacity(0.72), in: .capsule)
-                    .overlay { Capsule().stroke(AppPalette.brightStroke.opacity(0.58), lineWidth: 1) }
-            }
+        VStack(alignment: .leading, spacing: 14) {
+            groupHeader
 
-            LazyVStack(spacing: 10) {
+            LazyVStack(spacing: 14) {
                 ForEach(group.videos) { video in
-                    Button {
-                        previewVideo = video
-                    } label: {
-                        VideoCleanupRowView(
-                            video: video,
-                            isSelected: selectedVideoIDs.contains(video.id),
-                            compressedSizeMB: compressedSizeMB(for: video),
-                            savingsMB: savingsMB(for: video)
-                        )
-                    }
-                    .buttonStyle(PremiumPressButtonStyle())
-                    .accessibilityLabel("Preview video and review metadata")
+                    VideoCleanupRowView(
+                        video: video,
+                        isSelected: selectedVideoIDs.contains(video.id),
+                        isCompressed: compressedOriginalIDs.contains(video.assetIdentifier),
+                        compressedSizeMB: compressedSizeMB(for: video),
+                        savingsMB: savingsMB(for: video),
+                        onViewDetails: { previewVideo = video },
+                        onToggleSelection: { toggle(video) }
+                    )
                 }
             }
         }
-        .padding(15)
-        .background(AppPalette.elevatedBase.opacity(0.54), in: .rect(cornerRadius: 26, style: .continuous))
+        .padding(16)
+        .background(AppPalette.elevatedBase.opacity(0.54), in: .rect(cornerRadius: 28, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .stroke(AppPalette.border.opacity(0.56), lineWidth: 1)
         }
         .shadow(color: AppPalette.background.opacity(0.42), radius: 14, y: 8)
+    }
+
+    private var groupHeader: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(group.title)
+                    .font(.system(.title3, weight: .black).width(.condensed))
+                    .foregroundStyle(AppPalette.primaryText)
+                Text(group.subtitle)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            Text(group.suggestedAction)
+                .font(.caption2.weight(.black))
+                .foregroundStyle(AppPalette.ink)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(AppPalette.actionGradient, in: .capsule)
+                .overlay { Capsule().stroke(AppPalette.primaryText.opacity(0.18), lineWidth: 1) }
+                .lineLimit(1)
+        }
     }
 
     private func toggle(_ video: VideoCleanupItem) {
@@ -3098,8 +3143,7 @@ private struct VideoCleanupGroupView: View {
     }
 
     private func compressedSizeMB(for video: VideoCleanupItem) -> Int {
-        let resolutionBoost = video.badges.contains("4K Video") ? 0.82 : 1.0
-        return max(1, Int((Double(video.originalSizeMB) * compressionLevel.ratio * resolutionBoost).rounded()))
+        VideoCompressionService.estimatedCompressedSizeMB(for: video, level: compressionLevel)
     }
 
     private func savingsMB(for video: VideoCleanupItem) -> Int {
@@ -3110,102 +3154,86 @@ private struct VideoCleanupGroupView: View {
 private struct VideoCleanupRowView: View {
     let video: VideoCleanupItem
     let isSelected: Bool
+    let isCompressed: Bool
     let compressedSizeMB: Int
     let savingsMB: Int
+    let onViewDetails: () -> Void
+    let onToggleSelection: () -> Void
     @State private var thumbnail: UIImage?
     @State private var requestID: PHImageRequestID?
     @State private var didFailThumbnail: Bool = false
-    @State private var readableLocationText: String = "Loading…"
 
     var body: some View {
-        HStack(spacing: 12) {
-            thumbnailView
+        VStack(alignment: .leading, spacing: 12) {
+            Button(action: onViewDetails) {
+                thumbnailView
+            }
+            .buttonStyle(PremiumPressButtonStyle())
+            .accessibilityLabel("Open video details")
 
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 7) {
-                    Text(video.displayTitle)
-                        .font(.headline.weight(.black))
-                        .foregroundStyle(AppPalette.primaryText)
-                        .lineLimit(1)
-                    if video.isFavorite {
-                        Text("Favorite — Keep")
-                            .font(.system(size: 9, weight: .black, design: .rounded))
-                            .foregroundStyle(AppPalette.ink)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .background(AppPalette.actionGradient, in: .capsule)
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 8) {
+                        Text(video.displayTitle)
+                            .font(.headline.weight(.black))
+                            .foregroundStyle(AppPalette.primaryText)
+                            .lineLimit(1)
+                        if isCompressed {
+                            statusPill("Compressed", filled: true)
+                        } else if video.isFavorite {
+                            statusPill("Favorite", filled: true)
+                        }
                     }
+
+                    Text(video.creationTime > Date.distantPast.timeIntervalSince1970 + 1 ? "Recorded: \(video.recordedDateText)" : "Date not available")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppPalette.mutedText)
+                        .lineLimit(1)
+
+                    quickStats
                 }
 
-                HStack(spacing: 7) {
-                    Label(video.originalSizeMB.storageFormatted, systemImage: "externaldrive.fill")
-                    Text("→")
-                    Text(compressedSizeMB.storageFormatted)
-                    Text("•")
-                    Text(video.resolutionLabel)
-                    Text("•")
-                    Text(video.frameRateLabel)
-                }
-                .font(.caption2.weight(.black))
-                .foregroundStyle(AppPalette.mutedText)
-                .lineLimit(1)
+                Spacer(minLength: 8)
 
-                HStack(spacing: 7) {
-                    Text(video.cleanupAction)
-                        .foregroundStyle(AppPalette.acid)
-                    Text("•")
-                    Text("Save \(savingsMB.storageFormatted)")
-                    Text("•")
-                    Text(video.createdAtText)
-                }
-                .font(.caption.weight(.black))
-                .lineLimit(1)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Label("Recorded: \(video.recordedDateText) at \(video.recordedTimeText)", systemImage: "calendar")
-                    Label("Location: \(readableLocationText)", systemImage: "location.fill")
-                    Label("File: \(video.fileTypeLabel)", systemImage: "doc.fill")
-                }
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(AppPalette.secondaryText)
-                .lineLimit(1)
-
-                badgeRow
+                selectionButton
             }
 
-            Spacer(minLength: 4)
+            HStack(spacing: 10) {
+                Button("View Details", action: onViewDetails)
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+                    .frame(minHeight: 44)
 
-            if !video.isProtected {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.title3.weight(.black))
-                    .foregroundStyle(isSelected ? AppPalette.acid : AppPalette.secondaryText)
-                    .symbolEffect(.pulse, value: isSelected)
-                    .shadow(color: isSelected ? AppPalette.acid.opacity(0.50) : AppPalette.background.opacity(0.40), radius: 8)
+                Spacer()
+
+                Text("Saves \(savingsMB.storageFormatted)")
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+                    .contentTransition(.numericText())
             }
         }
-        .padding(12)
-        .background(video.isProtected ? AppPalette.acid.opacity(0.10) : AppPalette.background.opacity(0.50), in: .rect(cornerRadius: 22, style: .continuous))
+        .padding(14)
+        .background(cardBackground, in: .rect(cornerRadius: 26, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(video.isProtected ? AppPalette.acid : (isSelected ? AppPalette.acid : AppPalette.border.opacity(0.54)), lineWidth: (isSelected || video.isProtected) ? 2 : 1)
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .stroke(cardStroke, lineWidth: isSelected || isCompressed ? 2 : 1)
         }
-        .shadow(color: (isSelected || video.isProtected) ? AppPalette.acid.opacity(0.17) : .black.opacity(0.22), radius: (isSelected || video.isProtected) ? 14 : 8, y: 6)
+        .shadow(color: cardShadow, radius: isSelected || isCompressed ? 16 : 9, y: 7)
         .scaleEffect(isSelected ? 1.006 : 1)
-        .contentShape(.rect(cornerRadius: 22, style: .continuous))
         .animation(.snappy(duration: 0.18), value: isSelected)
         .animation(.snappy(duration: 0.22), value: thumbnail)
         .onAppear(perform: loadThumbnail)
-        .task(id: video.id) { await resolveReadableLocation() }
         .onDisappear(perform: cancelThumbnailRequest)
     }
 
     private var thumbnailView: some View {
         AppPalette.background.opacity(0.92)
-            .frame(width: 112, height: 132)
+            .frame(maxWidth: .infinity)
+            .frame(height: 190)
             .overlay {
                 ZStack {
                     LinearGradient(
-                        colors: [AppPalette.acid.opacity(0.20), AppPalette.graphite.opacity(0.90), AppPalette.background.opacity(0.86)],
+                        colors: [AppPalette.acid.opacity(0.16), AppPalette.graphite.opacity(0.92), AppPalette.background.opacity(0.88)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -3216,92 +3244,159 @@ private struct VideoCleanupRowView: View {
                             .transition(.opacity.combined(with: .scale(scale: 1.02)))
                             .allowsHitTesting(false)
                     } else if didFailThumbnail {
-                        VStack(spacing: 6) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.title3.weight(.black))
-                                .foregroundStyle(AppPalette.acid)
-                            Text("Video unavailable")
-                                .font(.system(size: 9, weight: .black, design: .rounded))
-                                .foregroundStyle(AppPalette.primaryText)
-                        }
-                        .multilineTextAlignment(.center)
-                        .padding(8)
-                        .allowsHitTesting(false)
+                        unavailableThumbnail
                     } else {
-                        VStack(spacing: 6) {
-                            Image(systemName: "play.rectangle.fill")
-                                .font(.title2.weight(.black))
-                                .foregroundStyle(AppPalette.primaryText.opacity(0.92))
-                                .shadow(color: AppPalette.acid.opacity(0.28), radius: 9, y: 4)
-                            Text("Loading preview")
-                                .font(.system(size: 9, weight: .black, design: .rounded))
-                                .foregroundStyle(AppPalette.secondaryText)
-                        }
-                        .allowsHitTesting(false)
+                        loadingThumbnail
                     }
                 }
             }
-            .clipShape(.rect(cornerRadius: 18, style: .continuous))
+            .clipShape(.rect(cornerRadius: 22, style: .continuous))
             .loadingShimmer(isActive: thumbnail == nil && !didFailThumbnail)
             .overlay(alignment: .center) {
                 Image(systemName: "play.fill")
-                    .font(.caption.weight(.black))
+                    .font(.title3.weight(.black))
                     .foregroundStyle(AppPalette.ink)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 54, height: 54)
                     .background(AppPalette.actionGradient, in: .circle)
-                    .shadow(color: AppPalette.acid.opacity(0.34), radius: 10, y: 5)
+                    .overlay { Circle().stroke(AppPalette.primaryText.opacity(0.20), lineWidth: 1) }
+                    .shadow(color: AppPalette.acid.opacity(0.36), radius: 16, y: 7)
             }
-            .overlay(alignment: .bottom) {
+            .overlay(alignment: .topLeading) {
+                qualityBadge
+                    .padding(10)
+            }
+            .overlay(alignment: .bottomTrailing) {
                 Text(video.durationText)
-                    .font(.system(size: 9, weight: .black, design: .rounded))
+                    .font(.system(size: 11, weight: .black, design: .rounded))
                     .foregroundStyle(AppPalette.primaryText)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .background(AppPalette.background.opacity(0.78), in: .capsule)
-                    .padding(.bottom, 6)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(AppPalette.background.opacity(0.82), in: .capsule)
+                    .overlay { Capsule().stroke(AppPalette.primaryText.opacity(0.16), lineWidth: 1) }
+                    .padding(10)
             }
-            .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(AppPalette.border.opacity(0.58), lineWidth: 1) }
+            .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(AppPalette.border.opacity(0.58), lineWidth: 1) }
+            .contentShape(.rect(cornerRadius: 22, style: .continuous))
     }
 
-    @ViewBuilder
-    private var badgeRow: some View {
-        if !video.badges.isEmpty {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 5) {
-                    ForEach(Array(video.badges.prefix(3)), id: \.self) { badge in
-                        badgeView(badge)
-                    }
+    private var quickStats: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 7)], alignment: .leading, spacing: 7) {
+            statPill("Original", value: video.originalSizeMB.storageFormatted)
+            statPill("Saves", value: savingsMB.storageFormatted)
+            statPill(video.resolutionLabel, value: video.frameRateLabel)
+        }
+    }
+
+    private var selectionButton: some View {
+        Group {
+            if video.isProtected {
+                statusPill("Protected", filled: true)
+            } else {
+                Button(action: onToggleSelection) {
+                    Label(isSelected ? "Selected" : "Not Selected", systemImage: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(isSelected ? AppPalette.ink : AppPalette.primaryText)
+                        .lineLimit(1)
+                        .padding(.horizontal, 11)
+                        .frame(height: 40)
+                        .background(isSelected ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.background.opacity(0.74), AppPalette.background.opacity(0.58)], startPoint: .topLeading, endPoint: .bottomTrailing), in: .capsule)
+                        .overlay { Capsule().stroke(isSelected ? AppPalette.primaryText.opacity(0.18) : AppPalette.border.opacity(0.62), lineWidth: 1) }
+                        .shadow(color: isSelected ? AppPalette.acid.opacity(0.22) : .black.opacity(0.18), radius: 8, y: 4)
                 }
-                HStack(spacing: 5) {
-                    ForEach(Array(video.badges.prefix(2)), id: \.self) { badge in
-                        badgeView(badge)
-                    }
-                }
+                .buttonStyle(PremiumPressButtonStyle())
+                .accessibilityLabel(isSelected ? "Deselect video from compression" : "Select video for compression")
             }
         }
     }
 
-    private func badgeView(_ badge: String) -> some View {
-        Text(badge)
+    private var qualityBadge: some View {
+        Text(primaryQualityBadge)
+            .font(.system(size: 11, weight: .black, design: .rounded))
+            .foregroundStyle(AppPalette.ink)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(AppPalette.actionGradient, in: .capsule)
+            .overlay { Capsule().stroke(AppPalette.primaryText.opacity(0.18), lineWidth: 1) }
+            .shadow(color: AppPalette.acid.opacity(0.26), radius: 10, y: 5)
+    }
+
+    private var primaryQualityBadge: String {
+        if video.badges.contains("Screen Recording") { return "Screen Recording" }
+        if video.resolutionLabel.localizedCaseInsensitiveContains("4K") { return "4K" }
+        if savingsMB >= 1_000 { return "High Savings" }
+        return video.resolutionLabel
+    }
+
+    private var cardBackground: LinearGradient {
+        if isSelected { return LinearGradient(colors: [AppPalette.acid.opacity(0.14), AppPalette.elevatedBase.opacity(0.94), AppPalette.background.opacity(0.78)], startPoint: .topLeading, endPoint: .bottomTrailing) }
+        if isCompressed { return LinearGradient(colors: [AppPalette.acid.opacity(0.10), AppPalette.elevatedBase.opacity(0.90), AppPalette.background.opacity(0.76)], startPoint: .topLeading, endPoint: .bottomTrailing) }
+        return LinearGradient(colors: [AppPalette.elevatedBase.opacity(0.74), AppPalette.background.opacity(0.56)], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    private var cardStroke: Color {
+        if isSelected || isCompressed { return AppPalette.acid }
+        return AppPalette.border.opacity(0.58)
+    }
+
+    private var cardShadow: Color {
+        if isSelected || isCompressed { return AppPalette.acid.opacity(0.17) }
+        return .black.opacity(0.24)
+    }
+
+    private func statPill(_ title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 9, weight: .black, design: .rounded))
+                .foregroundStyle(AppPalette.secondaryText)
+                .lineLimit(1)
+            Text(value)
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.primaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(AppPalette.background.opacity(0.58), in: .rect(cornerRadius: 14, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(AppPalette.border.opacity(0.44), lineWidth: 1) }
+    }
+
+    private func statusPill(_ title: String, filled: Bool) -> some View {
+        Text(title)
             .font(.system(size: 9, weight: .black, design: .rounded))
-            .foregroundStyle(AppPalette.primaryText)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .background(AppPalette.background.opacity(0.76), in: .capsule)
-            .overlay { Capsule().stroke(AppPalette.border.opacity(0.48), lineWidth: 1) }
+            .foregroundStyle(filled ? AppPalette.ink : AppPalette.primaryText)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(filled ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.background.opacity(0.70), AppPalette.background.opacity(0.70)], startPoint: .topLeading, endPoint: .bottomTrailing), in: .capsule)
+            .overlay { Capsule().stroke(AppPalette.primaryText.opacity(filled ? 0.18 : 0.10), lineWidth: 1) }
     }
 
-    private func resolveReadableLocation() async {
-        guard video.hasLocation else {
-            readableLocationText = "Not available"
-            return
+    private var loadingThumbnail: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "play.rectangle.fill")
+                .font(.system(size: 34, weight: .black))
+                .foregroundStyle(AppPalette.primaryText.opacity(0.92))
+                .shadow(color: AppPalette.acid.opacity(0.28), radius: 9, y: 4)
+            Text("Loading preview")
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.secondaryText)
         }
-        readableLocationText = "Loading…"
-        if let readableLocation = await MediaLocationService.resolveLocation(latitude: video.locationLatitude, longitude: video.locationLongitude) {
-            readableLocationText = readableLocation.shortName
-        } else {
-            readableLocationText = "Unknown location"
+        .allowsHitTesting(false)
+    }
+
+    private var unavailableThumbnail: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.title2.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+            Text("Video unavailable")
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.primaryText)
         }
+        .multilineTextAlignment(.center)
+        .padding(12)
+        .allowsHitTesting(false)
     }
 
     private func loadThumbnail() {
@@ -3320,7 +3415,7 @@ private struct VideoCleanupRowView: View {
         options.isSynchronous = false
 
         let scale = UIScreen.main.scale
-        let targetSize = CGSize(width: 168 * scale, height: 198 * scale)
+        let targetSize = CGSize(width: 390 * scale, height: 220 * scale)
 
         requestID = PhotoLibraryService.thumbnailCachingManager.requestImage(
             for: asset,
@@ -4114,99 +4209,168 @@ private struct PhotoPreviewSheetView: View {
     }
 }
 
-private struct VideoPreviewSheetView: View {
+private struct VideoDetailsView: View {
     let video: VideoCleanupItem
+    let viewModel: CleanerViewModel
     let isSelected: Bool
-    let compressedSizeMB: Int
-    let savingsMB: Int
-    let compressionLevel: VideoCompressionLevel
+    let initialCompressionLevel: VideoCompressionLevel
+    let onClose: () -> Void
     let onToggleSelection: () -> Void
-    @Environment(\.dismiss) private var dismiss
+    let onCompressionSaved: (SavedCompressedVideoResult, Bool) -> Void
+    @State private var compressionLevel: VideoCompressionLevel
     @State private var player: AVPlayer?
     @State private var requestID: PHImageRequestID?
     @State private var didFail: Bool = false
     @State private var readableLocationText: String = "Loading…"
     @State private var rawCoordinatesText: String?
+    @State private var isShowingCompressionConfirm: Bool = false
+    @State private var isCompressing: Bool = false
+    @State private var compressionErrorMessage: String?
+    @State private var compressionResult: SavedCompressedVideoResult?
+    @State private var isShowingMoveOriginalWarning: Bool = false
+    @State private var originalMoveErrorMessage: String?
+
+    init(
+        video: VideoCleanupItem,
+        viewModel: CleanerViewModel,
+        isSelected: Bool,
+        initialCompressionLevel: VideoCompressionLevel,
+        onClose: @escaping () -> Void,
+        onToggleSelection: @escaping () -> Void,
+        onCompressionSaved: @escaping (SavedCompressedVideoResult, Bool) -> Void
+    ) {
+        self.video = video
+        self.viewModel = viewModel
+        self.isSelected = isSelected
+        self.initialCompressionLevel = initialCompressionLevel
+        self.onClose = onClose
+        self.onToggleSelection = onToggleSelection
+        self.onCompressionSaved = onCompressionSaved
+        _compressionLevel = State(initialValue: initialCompressionLevel)
+    }
 
     var body: some View {
         ZStack {
             LinearGradient(colors: [AppPalette.secondaryBackground, AppPalette.background, .black], startPoint: .topLeading, endPoint: .bottomTrailing)
                 .ignoresSafeArea()
 
-            ScrollView {
-                VStack(spacing: 18) {
-                    videoPlayerCard
+            VStack(spacing: 0) {
+                fixedHeader
 
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack(alignment: .top) {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(video.displayTitle)
-                                    .font(.system(.title2, weight: .black).width(.compressed))
-                                    .foregroundStyle(AppPalette.primaryText)
-                                Text(video.cleanupAction)
-                                    .font(.subheadline.weight(.black))
-                                    .foregroundStyle(AppPalette.acid)
-                            }
-                            Spacer()
-                            Button("Close") { dismiss() }
-                                .font(.headline.weight(.black))
-                                .foregroundStyle(AppPalette.acid)
-                        }
-
-                        VStack(alignment: .leading, spacing: 9) {
-                            metadataLine("Duration", value: video.durationText)
-                            metadataLine("Recorded", value: "\(video.recordedDateText) at \(video.recordedTimeText)")
-                            metadataLine("Location", value: readableLocationText)
-                            if let rawCoordinatesText { metadataLine("GPS coordinates", value: rawCoordinatesText) }
-                            metadataLine("Size", value: video.originalSizeMB.storageFormatted)
-                            metadataLine("Compressed size", value: compressedSizeMB.storageFormatted)
-                            metadataLine("Estimated savings", value: savingsMB.storageFormatted)
-                            metadataLine("Resolution", value: video.resolutionLabel)
-                            metadataLine("Frame rate", value: video.frameRateLabel)
-                            metadataLine("File type", value: video.fileTypeLabel)
-                            metadataLine("Compression", value: compressionLevel.rawValue)
-                        }
-
-                        if !video.badges.isEmpty {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], spacing: 8) {
-                                ForEach(video.badges, id: \.self) { badge in
-                                    Text(badge)
-                                        .font(.caption2.weight(.black))
-                                        .foregroundStyle(AppPalette.primaryText)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 7)
-                                        .background(AppPalette.background.opacity(0.72), in: .capsule)
-                                        .overlay { Capsule().stroke(AppPalette.border.opacity(0.50), lineWidth: 1) }
-                                }
-                            }
-                        }
-
-                        if !video.isProtected {
-                            Button {
-                                onToggleSelection()
-                            } label: {
-                                Label(isSelected ? "Deselect Video" : "Select for Compression", systemImage: isSelected ? "checkmark.circle.fill" : "circle")
-                                    .font(.headline.weight(.black))
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 56)
-                                    .foregroundStyle(isSelected ? AppPalette.ink : AppPalette.primaryText)
-                                    .background(isSelected ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.elevatedBase, AppPalette.cardBase], startPoint: .topLeading, endPoint: .bottomTrailing), in: .rect(cornerRadius: 28, style: .continuous))
-                                    .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(isSelected ? AppPalette.primaryText.opacity(0.20) : AppPalette.border.opacity(0.70), lineWidth: 1) }
-                            }
-                            .buttonStyle(PremiumPressButtonStyle())
-                        }
+                ScrollView {
+                    VStack(spacing: 18) {
+                        videoPlayerCard
+                        metadataCard
+                        compressionPreviewCard
+                        actionCard
+                        safetyCard
                     }
-                    .padding(18)
-                    .memoryCard(cornerRadius: 28)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 14)
+                    .padding(.bottom, 32)
                 }
-                .padding(20)
+                .scrollIndicators(.hidden)
             }
         }
+        .toolbar(.hidden, for: .navigationBar)
         .task { loadPlayer() }
         .task(id: video.id) { await resolveReadableLocation() }
         .onDisappear {
             player?.pause()
             cancelRequest()
+        }
+        .sheet(isPresented: $isShowingCompressionConfirm) {
+            SingleVideoCompressionConfirmSheet(
+                video: video,
+                compressionLevel: compressionLevel,
+                compressedSizeMB: compressedSizeMB,
+                compressedResolution: compressedResolution,
+                savingsMB: savingsMB,
+                isCompressing: isCompressing,
+                onCancel: { isShowingCompressionConfirm = false },
+                onConfirm: { compressSingleVideo() }
+            )
+            .presentationDetents([.large])
+            .presentationContentInteraction(.scrolls)
+        }
+        .sheet(item: $compressionResult) { result in
+            SingleVideoCompressionSuccessSheet(
+                result: result,
+                onOpenPhotos: openPhotosApp,
+                onMoveOriginal: { isShowingMoveOriginalWarning = true },
+                onDone: { compressionResult = nil }
+            )
+            .presentationDetents([.large])
+            .presentationContentInteraction(.scrolls)
+        }
+        .alert("Move Original to Recently Deleted?", isPresented: $isShowingMoveOriginalWarning) {
+            Button("Cancel", role: .cancel) { }
+            Button("Move Original to Recently Deleted", role: .destructive) {
+                moveOriginalToRecentlyDeleted()
+            }
+        } message: {
+            Text("You are about to move the original high-quality video to Apple Photos > Recently Deleted. The compressed copy will remain. If you later empty Recently Deleted, the original quality cannot be restored.")
+        }
+        .alert("Compression Failed", isPresented: Binding(get: { compressionErrorMessage != nil }, set: { if !$0 { compressionErrorMessage = nil } })) {
+            Button("OK", role: .cancel) { compressionErrorMessage = nil }
+        } message: {
+            Text(compressionErrorMessage ?? "Please try again.")
+        }
+        .alert("Original Not Moved", isPresented: Binding(get: { originalMoveErrorMessage != nil }, set: { if !$0 { originalMoveErrorMessage = nil } })) {
+            Button("OK", role: .cancel) { originalMoveErrorMessage = nil }
+        } message: {
+            Text(originalMoveErrorMessage ?? "Please try again.")
+        }
+        .tint(AppPalette.acid)
+    }
+
+    private var fixedHeader: some View {
+        HStack(spacing: 10) {
+            Button(action: onClose) {
+                Image(systemName: "chevron.left")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                    .frame(width: 46, height: 46)
+                    .premiumGlassControl(cornerRadius: 23)
+            }
+            .buttonStyle(PremiumPressButtonStyle())
+            .accessibilityLabel("Back to Large Videos")
+
+            AppLogoHomeButton(action: {
+                withAnimation(.snappy(duration: 0.22)) {
+                    viewModel.goToCleanHome()
+                    onClose()
+                }
+            }, size: 42, cornerRadius: 15)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Video Details")
+                    .font(.system(.title2, weight: .black).width(.compressed))
+                    .foregroundStyle(AppPalette.primaryText)
+                    .lineLimit(1)
+                Text(video.displayTitle)
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+        }
+        .padding(14)
+        .background(alignment: .topTrailing) {
+            Circle()
+                .fill(AppPalette.acid.opacity(0.16))
+                .frame(width: 150, height: 150)
+                .blur(radius: 32)
+                .offset(x: 66, y: -76)
+        }
+        .memoryCard(cornerRadius: 28)
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .background {
+            LinearGradient(colors: [AppPalette.void.opacity(0.96), AppPalette.background.opacity(0.78), .clear], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: .top)
         }
     }
 
@@ -4246,7 +4410,148 @@ private struct VideoPreviewSheetView: View {
             }
             .clipShape(.rect(cornerRadius: 30, style: .continuous))
             .loadingShimmer(isActive: player == nil && !didFail)
+            .overlay(alignment: .bottomTrailing) {
+                Text(video.durationText)
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(AppPalette.background.opacity(0.82), in: .capsule)
+                    .padding(12)
+            }
             .overlay { RoundedRectangle(cornerRadius: 30, style: .continuous).stroke(AppPalette.border.opacity(0.62), lineWidth: 1) }
+    }
+
+    private var metadataCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            sectionTitle("Video Metadata", icon: "info.circle.fill")
+            metadataLine("Date recorded", value: video.recordedDateText)
+            metadataLine("Time recorded", value: video.recordedTimeText)
+            metadataLine("Location", value: readableLocationText)
+            metadataLine("Duration", value: video.durationText)
+            metadataLine("Original file size", value: video.originalSizeMB.storageFormatted)
+            metadataLine("Resolution", value: video.resolutionLabel)
+            metadataLine("Frame rate", value: video.frameRateLabel)
+            metadataLine("File type", value: video.fileTypeLabel)
+            metadataLine("Edited", value: video.badges.contains("Edited") ? "Yes" : "Not available")
+            metadataLine("Favorite", value: video.isFavorite ? "Yes" : "No")
+            if let rawCoordinatesText { metadataLine("GPS coordinates", value: rawCoordinatesText) }
+        }
+        .padding(18)
+        .memoryCard(cornerRadius: 28)
+    }
+
+    private var compressionPreviewCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            sectionTitle("Compression Preview", icon: "arrow.down.forward.video.fill")
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
+                SafetyMetricView(title: "Original", value: video.originalSizeMB.storageFormatted)
+                SafetyMetricView(title: "Compressed", value: compressedSizeMB.storageFormatted)
+                SafetyMetricView(title: "Savings", value: savingsMB.storageFormatted)
+                SafetyMetricView(title: "Reduction", value: reductionText)
+            }
+
+            VStack(spacing: 8) {
+                ForEach(VideoCompressionLevel.allCases, id: \.self) { level in
+                    Button {
+                        withAnimation(.snappy(duration: 0.18)) { compressionLevel = level }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: compressionLevel == level ? "checkmark.circle.fill" : "circle")
+                                .font(.headline.weight(.black))
+                                .foregroundStyle(compressionLevel == level ? AppPalette.acid : AppPalette.secondaryText)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(level.rawValue)
+                                    .font(.caption.weight(.black))
+                                    .foregroundStyle(AppPalette.primaryText)
+                                Text("Target: \(VideoCompressionService.compressedResolution(for: video, level: level)) • approx \(VideoCompressionService.estimatedCompressedSizeMB(for: video, level: level).storageFormatted)")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(AppPalette.mutedText)
+                            }
+                            Spacer()
+                        }
+                        .padding(13)
+                        .background(compressionLevel == level ? AppPalette.acid.opacity(0.12) : AppPalette.background.opacity(0.42), in: .rect(cornerRadius: 20, style: .continuous))
+                        .overlay { RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(compressionLevel == level ? AppPalette.acid : AppPalette.border.opacity(0.52), lineWidth: compressionLevel == level ? 2 : 1) }
+                    }
+                    .buttonStyle(PremiumPressButtonStyle())
+                }
+            }
+        }
+        .padding(18)
+        .memoryCard(cornerRadius: 28)
+    }
+
+    private var actionCard: some View {
+        VStack(spacing: 10) {
+            Button {
+                isShowingCompressionConfirm = true
+            } label: {
+                Label("Compress This Video", systemImage: "arrow.down.forward.video.fill")
+                    .font(.headline.weight(.black))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 56)
+                    .foregroundStyle(AppPalette.ink)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 28, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(AppPalette.primaryText.opacity(0.20), lineWidth: 1) }
+                    .shadow(color: AppPalette.acid.opacity(0.26), radius: 18, y: 10)
+            }
+            .buttonStyle(PremiumPressButtonStyle())
+            .disabled(isCompressing || video.isProtected)
+            .opacity((isCompressing || video.isProtected) ? 0.48 : 1)
+
+            Button(action: onToggleSelection) {
+                Label(isSelected ? "Deselect from Batch" : "Select for Batch Compression", systemImage: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(isSelected ? AppPalette.ink : AppPalette.primaryText)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(isSelected ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.elevatedBase, AppPalette.cardBase], startPoint: .topLeading, endPoint: .bottomTrailing), in: .rect(cornerRadius: 26, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(isSelected ? AppPalette.primaryText.opacity(0.20) : AppPalette.border.opacity(0.70), lineWidth: 1) }
+            }
+            .buttonStyle(PremiumPressButtonStyle())
+            .disabled(video.isProtected)
+
+            Button("Keep Original") { onClose() }
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .premiumGlassControl(cornerRadius: 25)
+        }
+        .padding(16)
+        .memoryCard(cornerRadius: 28)
+    }
+
+    private var safetyCard: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "checkmark.shield.fill")
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.ink)
+                .frame(width: 44, height: 44)
+                .background(AppPalette.actionGradient, in: .circle)
+            Text("Compression saves a smaller copy to Photos first. The original is never deleted automatically. If you later move the original to Recently Deleted and empty it, original quality cannot be recreated from the compressed copy.")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(AppPalette.mutedText)
+                .lineSpacing(2)
+        }
+        .padding(16)
+        .memoryCard(cornerRadius: 24)
+    }
+
+    private var compressedSizeMB: Int { VideoCompressionService.estimatedCompressedSizeMB(for: video, level: compressionLevel) }
+    private var savingsMB: Int { max(0, video.originalSizeMB - compressedSizeMB) }
+    private var compressedResolution: String { VideoCompressionService.compressedResolution(for: video, level: compressionLevel) }
+    private var reductionText: String {
+        guard video.originalSizeMB > 0 else { return "0%" }
+        return (Double(savingsMB) / Double(video.originalSizeMB)).formatted(.percent.precision(.fractionLength(0)))
+    }
+
+    private func sectionTitle(_ title: String, icon: String) -> some View {
+        Label(title, systemImage: icon)
+            .font(.headline.weight(.black))
+            .foregroundStyle(AppPalette.primaryText)
     }
 
     private func metadataLine(_ label: String, value: String) -> some View {
@@ -4259,6 +4564,36 @@ private struct VideoPreviewSheetView: View {
                 .font(.caption.weight(.black))
                 .foregroundStyle(AppPalette.primaryText)
                 .multilineTextAlignment(.trailing)
+        }
+    }
+
+    private func compressSingleVideo() {
+        guard !isCompressing else { return }
+        isCompressing = true
+        compressionErrorMessage = nil
+        Task {
+            do {
+                let result = try await VideoCompressionService.compressAndSave(video: video, level: compressionLevel)
+                onCompressionSaved(result, false)
+                isCompressing = false
+                isShowingCompressionConfirm = false
+                compressionResult = result
+            } catch {
+                isCompressing = false
+                compressionErrorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func moveOriginalToRecentlyDeleted() {
+        Task {
+            do {
+                try await VideoCompressionService.moveOriginalToRecentlyDeleted(video: video)
+                viewModel.markCompressedOriginalMovedToRecentlyDeleted(originalAssetIdentifier: video.assetIdentifier)
+                compressionResult = nil
+            } catch {
+                originalMoveErrorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -4277,6 +4612,11 @@ private struct VideoPreviewSheetView: View {
             readableLocationText = "Unknown location"
             rawCoordinatesText = video.rawCoordinatesText
         }
+    }
+
+    private func openPhotosApp() {
+        guard let url = URL(string: "photos-redirect://") else { return }
+        UIApplication.shared.open(url)
     }
 
     private func loadPlayer() {
@@ -4309,6 +4649,158 @@ private struct VideoPreviewSheetView: View {
         if let requestID {
             PHImageManager.default().cancelImageRequest(requestID)
             self.requestID = nil
+        }
+    }
+}
+
+private struct SingleVideoCompressionConfirmSheet: View {
+    let video: VideoCleanupItem
+    let compressionLevel: VideoCompressionLevel
+    let compressedSizeMB: Int
+    let compressedResolution: String
+    let savingsMB: Int
+    let isCompressing: Bool
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        SafetySheetContainer {
+            VStack(alignment: .leading, spacing: 18) {
+                SafetySheetHeader(
+                    icon: "arrow.down.forward.video.fill",
+                    title: "Compress This Video?",
+                    subtitle: "Only this selected video will be compressed. Batch selections stay unchanged."
+                )
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
+                    SafetyMetricView(title: "Original", value: video.originalSizeMB.storageFormatted)
+                    SafetyMetricView(title: "Compressed", value: compressedSizeMB.storageFormatted)
+                    SafetyMetricView(title: "Savings", value: savingsMB.storageFormatted)
+                    SafetyMetricView(title: "Target", value: compressedResolution)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(video.displayTitle)
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Text("Original: \(video.resolutionLabel) • \(video.frameRateLabel) • \(video.originalSizeMB.storageFormatted)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppPalette.mutedText)
+                    Text("Compressed: \(compressedResolution) • \(video.frameRateLabel) • approx \(compressedSizeMB.storageFormatted)")
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(AppPalette.acid)
+                    Text("Compression level: \(compressionLevel.rawValue)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppPalette.secondaryText)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .premiumGlassControl(cornerRadius: 22)
+
+                SafetyMessageCard(
+                    title: "Quality warning",
+                    message: "Compression creates a smaller copy of this video. If you later delete the original, the original quality cannot be restored unless the original remains in Photos, Recently Deleted, iCloud, or another backup."
+                )
+
+                Button {
+                    onConfirm()
+                } label: {
+                    Label(isCompressing ? "Compressing & Saving…" : "Compress This Video", systemImage: isCompressing ? "hourglass" : "arrow.down.forward.video.fill")
+                        .font(.headline.weight(.black))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 56)
+                        .foregroundStyle(AppPalette.ink)
+                        .background(AppPalette.actionGradient, in: .rect(cornerRadius: 28, style: .continuous))
+                        .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(AppPalette.primaryText.opacity(0.20), lineWidth: 1) }
+                }
+                .buttonStyle(PremiumPressButtonStyle())
+                .disabled(isCompressing)
+                .opacity(isCompressing ? 0.68 : 1)
+
+                Button("Cancel") {
+                    onCancel()
+                    dismiss()
+                }
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .premiumGlassControl(cornerRadius: 25)
+                .disabled(isCompressing)
+            }
+        }
+    }
+}
+
+private struct SingleVideoCompressionSuccessSheet: View {
+    let result: SavedCompressedVideoResult
+    let onOpenPhotos: () -> Void
+    let onMoveOriginal: () -> Void
+    let onDone: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        SafetySheetContainer {
+            VStack(alignment: .leading, spacing: 18) {
+                SafetySheetHeader(
+                    icon: "checkmark.seal.fill",
+                    title: "Compression Complete",
+                    subtitle: "Your compressed video was saved to your Photos library."
+                )
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
+                    SafetyMetricView(title: "Original", value: result.originalVideo.originalSizeMB.storageFormatted)
+                    SafetyMetricView(title: "Compressed", value: result.compressedSizeMB.storageFormatted)
+                    SafetyMetricView(title: "Saved", value: result.storageSavedMB.storageFormatted)
+                    SafetyMetricView(title: "Quality", value: result.compressedResolution)
+                }
+
+                SafetyMessageCard(
+                    title: "Saved to Photos",
+                    message: "Compressed video saved to Photos. The original high-quality video is still kept unless you explicitly move it to Apple Photos > Recently Deleted."
+                )
+
+                SafetyMessageCard(
+                    title: "Original quality warning",
+                    message: "If you move the original to Recently Deleted and later empty Recently Deleted, true original quality cannot be restored from the compressed copy."
+                )
+
+                Button {
+                    onOpenPhotos()
+                } label: {
+                    Label("Open Photos", systemImage: "photo.fill")
+                        .font(.headline.weight(.black))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 54)
+                        .foregroundStyle(AppPalette.ink)
+                        .background(AppPalette.actionGradient, in: .rect(cornerRadius: 27, style: .continuous))
+                }
+                .buttonStyle(PremiumPressButtonStyle())
+
+                Button {
+                    dismiss()
+                    onMoveOriginal()
+                } label: {
+                    Label("Move Original to Recently Deleted", systemImage: "trash.fill")
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.primaryText)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 52)
+                        .background(AppPalette.danger.opacity(0.82), in: .rect(cornerRadius: 26, style: .continuous))
+                }
+                .buttonStyle(PremiumPressButtonStyle())
+
+                Button("Done") {
+                    onDone()
+                    dismiss()
+                }
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .premiumGlassControl(cornerRadius: 25)
+            }
         }
     }
 }
@@ -4453,6 +4945,7 @@ private struct VideoCompressionPreviewSheet: View {
     let videos: [VideoCleanupItem]
     let compressionLevel: VideoCompressionLevel
     let compressedSizeProvider: (VideoCleanupItem) -> Int
+    let isCompressing: Bool
     let onKeepBoth: () -> Void
     let onReplaceOriginal: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -4492,9 +4985,8 @@ private struct VideoCompressionPreviewSheet: View {
 
                 Button {
                     onKeepBoth()
-                    dismiss()
                 } label: {
-                    Label("Keep Original and Compressed Copy", systemImage: "checkmark.shield.fill")
+                    Label(isCompressing ? "Compressing & Saving…" : "Keep Original and Compressed Copy", systemImage: isCompressing ? "hourglass" : "checkmark.shield.fill")
                         .font(.headline.weight(.black))
                         .frame(maxWidth: .infinity)
                         .frame(height: 56)
@@ -4502,12 +4994,13 @@ private struct VideoCompressionPreviewSheet: View {
                         .background(AppPalette.actionGradient, in: .rect(cornerRadius: 28, style: .continuous))
                 }
                 .buttonStyle(PremiumPressButtonStyle())
+                .disabled(isCompressing)
+                .opacity(isCompressing ? 0.68 : 1)
 
                 Button {
                     onReplaceOriginal()
-                    dismiss()
                 } label: {
-                    Label("Replace Original With Compressed Copy", systemImage: "arrow.triangle.2.circlepath")
+                    Label(isCompressing ? "Compressing & Saving…" : "Replace Original With Compressed Copy", systemImage: isCompressing ? "hourglass" : "arrow.triangle.2.circlepath")
                         .font(.headline.weight(.black))
                         .frame(maxWidth: .infinity)
                         .frame(height: 54)
@@ -4515,6 +5008,8 @@ private struct VideoCompressionPreviewSheet: View {
                         .background(AppPalette.danger.opacity(0.82), in: .rect(cornerRadius: 27, style: .continuous))
                 }
                 .buttonStyle(PremiumPressButtonStyle())
+                .disabled(isCompressing)
+                .opacity(isCompressing ? 0.68 : 1)
 
                 Button("Keep Original Only") { dismiss() }
                     .font(.headline.weight(.black))
@@ -4522,8 +5017,10 @@ private struct VideoCompressionPreviewSheet: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 50)
                     .premiumGlassControl(cornerRadius: 25)
+                    .disabled(isCompressing)
             }
         }
+        .interactiveDismissDisabled(isCompressing)
     }
 
     private var originalSizeMB: Int { videos.reduce(0) { $0 + $1.originalSizeMB } }
@@ -4531,7 +5028,7 @@ private struct VideoCompressionPreviewSheet: View {
     private var savingsMB: Int { max(0, originalSizeMB - compressedSizeMB) }
 
     private func compressedResolution(for video: VideoCleanupItem) -> String {
-        video.resolutionLabel.localizedCaseInsensitiveContains("4K") ? "1080p" : video.resolutionLabel
+        VideoCompressionService.compressedResolution(for: video, level: compressionLevel)
     }
 }
 
