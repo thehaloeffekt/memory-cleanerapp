@@ -65,6 +65,16 @@ final class CleanerViewModel {
         access = PhotoLibraryService.currentAccess()
     }
 
+    func prepareForLaunch() async {
+        refreshAccess()
+        guard access.canRead else { return }
+
+        snapshot = await PhotoLibraryService.makeSnapshotAsync()
+        clusters = await PhotoLibraryService.makeLiveClustersAsync(from: CleanerCluster.samples)
+        PhotoLibraryService.preheatThumbnails(for: clusters)
+        phase = .ready
+    }
+
     func startSmartScan() async {
         guard !isScanning else { return }
         phase = .requestingAccess

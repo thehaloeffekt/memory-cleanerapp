@@ -37,10 +37,7 @@ struct ContentView: View {
         .task {
             guard !didKickoffScan else { return }
             didKickoffScan = true
-            viewModel.refreshAccess()
-            if viewModel.access.canRead {
-                await viewModel.startSmartScan()
-            }
+            await viewModel.prepareForLaunch()
         }
         .sensoryFeedback(.success, trigger: viewModel.pulseSeed)
         .sensoryFeedback(.selection, trigger: viewModel.selectedTab)
