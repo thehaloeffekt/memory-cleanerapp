@@ -1,6 +1,29 @@
 import Foundation
 import Observation
 
+nonisolated enum StartupPermissionNeed: Sendable {
+    case onboarding
+    case dashboard
+}
+
+nonisolated private struct CachedScanClusterSummary: Codable, Sendable {
+    let id: String
+    let kindRawValue: String
+    let title: String
+    let subtitle: String
+    let itemCount: Int
+    let reclaimableMB: Int
+    let confidence: Double
+}
+
+nonisolated private struct CachedScanSummary: Codable, Sendable {
+    let savedAt: Date
+    let imageCount: Int
+    let screenshotCount: Int
+    let estimatedStorageInMB: Int
+    let clusters: [CachedScanClusterSummary]
+}
+
 @Observable
 @MainActor
 final class CleanerViewModel {
@@ -27,6 +50,8 @@ final class CleanerViewModel {
     var cleanedMB: Int = 0
     var removedItems: Int = 0
     var pulseSeed: Int = 0
+    var lastScanDate: Date?
+    var isUsingCachedResults: Bool = false
 
     var clusters: [CleanerCluster] = CleanerCluster.samples
     let insights: [StorageInsight] = StorageInsight.samples
@@ -59,6 +84,22 @@ final class CleanerViewModel {
         min(0.94, Double(snapshot.estimatedStorageInMB) / 90000)
     }
 
+    var launchStatusText: String {
+        if isScanning { return scanProgressDetail }
+        if let lastScanDate {
+            return "Last scanned \(lastScanDate.formatted(date: .omitted, time: .shortened))"
+        }
+        return "Nothing is deleted automatically. You review every recommendation first."
+    }
+
+    var needsPhotoPermissionAttention: Bool {
+        access == .notDetermined || access == .limited || access == .denied || access == .restricted
+    }
+
+    var needsContactPermissionAttention: Bool {
+        contactAccess == .notDetermined || contactAccess == .denied || contactAccess == .restricted
+    }
+
     var scanProgressDetail: String {
         guard isScanning else { return access.displayMessage }
         if totalContactScanCount > 0 || scanStageText.localizedCaseInsensitiveContains("contact") || scanStageText.localizedCaseInsensitiveContains("duplicate names") || scanStageText.localizedCaseInsensitiveContains("phone numbers") || scanStageText.localizedCaseInsensitiveContains("email addresses") {
@@ -85,20 +126,64 @@ final class CleanerViewModel {
 
     func prepareForLaunch() async {
         refreshAccess()
-        guard access.canRead else { return }
+        loadCachedScanResults()
 
-        snapshot = await PhotoLibraryService.makeSnapshotAsync()
-        var launchClusters = await PhotoLibraryService.makeLiveClustersAsync(from: CleanerCluster.samples)
-        let contactCluster = ContactCleanupService.makeCluster(from: ContactScanResult(summary: .empty, groups: []), access: contactAccess)
-        if !launchClusters.contains(where: { $0.kind == .contacts }) {
-            launchClusters.append(contactCluster)
+        if access.canRead {
+            snapshot = await PhotoLibraryService.makeSnapshotAsync()
+            if !isUsingCachedResults {
+                var launchClusters = await PhotoLibraryService.makeLiveClustersAsync(from: CleanerCluster.samples)
+                let contactCluster = ContactCleanupService.makeCluster(from: ContactScanResult(summary: .empty, groups: []), access: contactAccess)
+                if !launchClusters.contains(where: { $0.kind == .contacts }) {
+                    launchClusters.append(contactCluster)
+                }
+                clusters = launchClusters
+                PhotoLibraryService.preheatThumbnails(for: clusters)
+            }
         }
-        clusters = launchClusters
-        PhotoLibraryService.preheatThumbnails(for: clusters)
+
+        if phase == .idle {
+            phase = .ready
+        }
+    }
+
+    func permissionNeedForLaunch(hasCompletedPermissionOnboarding: Bool) -> StartupPermissionNeed {
+        refreshAccess()
+        let hasUndecidedPermission = access == .notDetermined || contactAccess == .notDetermined
+        guard !hasCompletedPermissionOnboarding && hasUndecidedPermission else { return .dashboard }
+        return .onboarding
+    }
+
+    func requestStartupPermissions() async {
+        phase = .requestingAccess
+        scanStageText = "Connecting your library"
+        pulseSeed += 1
+
+        if access == .notDetermined {
+            access = await PhotoLibraryService.requestAccess()
+        } else {
+            access = PhotoLibraryService.currentAccess()
+        }
+
+        if contactAccess == .notDetermined {
+            contactAccess = await ContactCleanupService.requestAccess()
+        } else {
+            contactAccess = ContactCleanupService.currentAccess()
+        }
+
         phase = .ready
     }
 
-    func startSmartScan() async {
+    func startStartupScanIfPossible() async {
+        refreshAccess()
+        guard access.canRead || contactAccess.canRead else {
+            phase = .ready
+            scanProgress = 0
+            return
+        }
+        await startSmartScan(isAutomaticRefresh: true)
+    }
+
+    func startSmartScan(isAutomaticRefresh: Bool = false) async {
         guard !isScanning else { return }
         phase = .requestingAccess
         scanProgress = 0
@@ -111,13 +196,13 @@ final class CleanerViewModel {
         totalVideoScanCount = 0
         pulseSeed += 1
 
-        if access == .notDetermined {
+        if access == .notDetermined && !isAutomaticRefresh {
             access = await PhotoLibraryService.requestAccess()
         } else {
             access = PhotoLibraryService.currentAccess()
         }
 
-        if contactAccess == .notDetermined {
+        if contactAccess == .notDetermined && !isAutomaticRefresh {
             contactAccess = await ContactCleanupService.requestAccess()
         } else {
             contactAccess = ContactCleanupService.currentAccess()
@@ -181,14 +266,19 @@ final class CleanerViewModel {
         let contactCluster = ContactCleanupService.makeCluster(from: contactResult, access: contactAccess)
         snapshot = photoResult.snapshot
         clusters = photoResult.clusters.filter { $0.kind != .contacts && $0.kind != .videos } + [videoCluster, contactCluster]
-        reviewedClusterIDs.removeAll()
-        selectedPhotoIDsByCluster.removeAll()
-        selectedContactIDsByCluster.removeAll()
-        selectedVideoIDsByCluster.removeAll()
-        reviewPath.removeAll()
+        if !isAutomaticRefresh {
+            reviewedClusterIDs.removeAll()
+            selectedPhotoIDsByCluster.removeAll()
+            selectedContactIDsByCluster.removeAll()
+            selectedVideoIDsByCluster.removeAll()
+            reviewPath.removeAll()
+        }
         PhotoLibraryService.preheatThumbnails(for: clusters)
         scanProgress = 1
         phase = .ready
+        lastScanDate = Date()
+        isUsingCachedResults = false
+        persistCachedScanResults()
         pulseSeed += 1
     }
 
@@ -254,6 +344,83 @@ final class CleanerViewModel {
         scannedVideoCount = 0
         totalVideoScanCount = 0
         pulseSeed += 1
+    }
+
+    private func loadCachedScanResults() {
+        guard let data = UserDefaults.standard.data(forKey: Self.cachedScanSummaryKey),
+              let cachedSummary = try? JSONDecoder().decode(CachedScanSummary.self, from: data) else {
+            return
+        }
+
+        lastScanDate = cachedSummary.savedAt
+        isUsingCachedResults = true
+        snapshot = PhotoLibrarySnapshot(
+            imageCount: cachedSummary.imageCount,
+            screenshotCount: cachedSummary.screenshotCount,
+            estimatedStorageInMB: cachedSummary.estimatedStorageInMB
+        )
+        clusters = cachedSummary.clusters.compactMap { summary in
+            guard let kind = ClusterKind(rawValue: summary.kindRawValue) else { return nil }
+            return CleanerCluster(
+                id: summary.id,
+                kind: kind,
+                title: summary.title,
+                subtitle: summary.subtitle,
+                itemCount: summary.itemCount,
+                reclaimableMB: summary.reclaimableMB,
+                confidence: summary.confidence,
+                tiles: Self.cachedPreviewTiles(for: kind),
+                contactsSummary: kind == .contacts ? ContactsScanSummary(
+                    duplicateGroupCount: summary.itemCount,
+                    contactsReviewed: summary.itemCount,
+                    recommendedMergeCount: summary.itemCount,
+                    incompleteContactCount: 0,
+                    emptyContactCount: 0,
+                    cleanupActionCount: summary.itemCount
+                ) : .empty,
+                videoSummary: kind == .videos ? VideoScanSummary(
+                    videosScanned: summary.itemCount,
+                    largeVideosFound: summary.itemCount,
+                    selectedForCompressionCount: summary.itemCount,
+                    selectedForDeletionCount: 0,
+                    originalStorageMB: summary.reclaimableMB,
+                    estimatedStorageAfterCompressionMB: max(0, summary.reclaimableMB / 2),
+                    estimatedSavingsMB: summary.reclaimableMB,
+                    estimatedReductionPercent: summary.confidence
+                ) : .empty
+            )
+        }
+    }
+
+    private func persistCachedScanResults() {
+        let summary = CachedScanSummary(
+            savedAt: lastScanDate ?? Date(),
+            imageCount: snapshot.imageCount,
+            screenshotCount: snapshot.screenshotCount,
+            estimatedStorageInMB: snapshot.estimatedStorageInMB,
+            clusters: clusters.map { cluster in
+                CachedScanClusterSummary(
+                    id: cluster.id,
+                    kindRawValue: cluster.kind.rawValue,
+                    title: cluster.title,
+                    subtitle: cluster.subtitle,
+                    itemCount: cluster.itemCount,
+                    reclaimableMB: cluster.reclaimableMB,
+                    confidence: cluster.confidence
+                )
+            }
+        )
+
+        guard let data = try? JSONEncoder().encode(summary) else { return }
+        UserDefaults.standard.set(data, forKey: Self.cachedScanSummaryKey)
+    }
+
+    private static var cachedScanSummaryKey: String {
+        "memoryCleanerAI.cachedScanSummary.v1"
+    }
+
+    private static func cachedPreviewTiles(for kind: ClusterKind) -> [PhotoTile] {
+        CleanerCluster.samples.first { $0.kind == kind }?.tiles ?? []
     }
 
     func toggleProtectedMemory(_ id: String) {

@@ -2,12 +2,45 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var viewModel = CleanerViewModel()
-    @State private var didKickoffScan: Bool = false
+    @State private var didStartLaunchFlow: Bool = false
+    @State private var startupState: StartupFlowState = .splash
+    @AppStorage("memoryCleanerAI.didCompletePermissionOnboarding") private var didCompletePermissionOnboarding: Bool = false
 
     var body: some View {
+        ZStack {
+            mainAppContent
+                .opacity(startupState == .app ? 1 : 0)
+                .allowsHitTesting(startupState == .app)
+
+            if startupState == .splash {
+                StartupSplashView()
+                    .transition(.opacity.combined(with: .scale(scale: 1.015)))
+            }
+
+            if startupState == .permissionOnboarding {
+                PermissionOnboardingView(
+                    photoAccess: viewModel.access,
+                    contactAccess: viewModel.contactAccess,
+                    onContinue: beginPermissionRequest,
+                    onSkip: continueWithoutPermissions
+                )
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .tint(AppPalette.acid)
+        .task {
+            guard !didStartLaunchFlow else { return }
+            didStartLaunchFlow = true
+            await runStartupFlow()
+        }
+        .sensoryFeedback(.success, trigger: viewModel.pulseSeed)
+        .sensoryFeedback(.selection, trigger: viewModel.selectedTab)
+    }
+
+    private var mainAppContent: some View {
         @Bindable var viewModel = viewModel
 
-        NavigationStack(path: $viewModel.reviewPath) {
+        return NavigationStack(path: $viewModel.reviewPath) {
             ZStack {
                 AmbientBackgroundView()
 
@@ -30,14 +63,6 @@ struct ContentView: View {
                 ReviewSheetView(cluster: reviewCluster(for: cluster), viewModel: viewModel)
             }
         }
-        .tint(AppPalette.acid)
-        .task {
-            guard !didKickoffScan else { return }
-            didKickoffScan = true
-            await viewModel.prepareForLaunch()
-        }
-        .sensoryFeedback(.success, trigger: viewModel.pulseSeed)
-        .sensoryFeedback(.selection, trigger: viewModel.selectedTab)
     }
 
     private var tabBarHorizontalPadding: CGFloat {
@@ -46,6 +71,42 @@ struct ContentView: View {
 
     private func reviewCluster(for cluster: CleanerCluster) -> CleanerCluster {
         viewModel.clusters.first { $0.id == cluster.id } ?? cluster
+    }
+
+    private func runStartupFlow() async {
+        await viewModel.prepareForLaunch()
+        try? await Task.sleep(for: .seconds(2.35))
+
+        switch viewModel.permissionNeedForLaunch(hasCompletedPermissionOnboarding: didCompletePermissionOnboarding) {
+        case .onboarding:
+            withAnimation(.smooth(duration: 0.42)) {
+                startupState = .permissionOnboarding
+            }
+        case .dashboard:
+            withAnimation(.smooth(duration: 0.42)) {
+                startupState = .app
+            }
+            Task { await viewModel.startStartupScanIfPossible() }
+        }
+    }
+
+    private func beginPermissionRequest() {
+        Task {
+            await viewModel.requestStartupPermissions()
+            didCompletePermissionOnboarding = true
+            withAnimation(.smooth(duration: 0.38)) {
+                startupState = .app
+            }
+            await viewModel.startStartupScanIfPossible()
+        }
+    }
+
+    private func continueWithoutPermissions() {
+        didCompletePermissionOnboarding = true
+        withAnimation(.smooth(duration: 0.38)) {
+            startupState = .app
+        }
+        Task { await viewModel.startStartupScanIfPossible() }
     }
 
     @ViewBuilder

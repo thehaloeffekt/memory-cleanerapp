@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct DashboardView: View {
     let viewModel: CleanerViewModel
@@ -7,6 +8,8 @@ struct DashboardView: View {
         ScrollView {
             LazyVStack(spacing: 18) {
                 heroCard
+                permissionStatusSection
+                cacheStatusCard
                 quickStats
                 prioritySection
                 privacyNote
@@ -36,7 +39,7 @@ struct DashboardView: View {
                         .minimumScaleFactor(0.68)
                         .shadow(color: .black.opacity(0.44), radius: 12, y: 6)
 
-                    Text(viewModel.access.displayMessage)
+                    Text(viewModel.launchStatusText)
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(AppPalette.mutedText)
                         .lineSpacing(2)
@@ -107,6 +110,60 @@ struct DashboardView: View {
                 .padding(16)
         }
         .memoryCard(cornerRadius: 38)
+    }
+
+    @ViewBuilder
+    private var permissionStatusSection: some View {
+        if viewModel.needsPhotoPermissionAttention || viewModel.needsContactPermissionAttention {
+            VStack(spacing: 12) {
+                if viewModel.needsPhotoPermissionAttention {
+                    permissionCard(
+                        icon: "photo.stack.fill",
+                        title: photoPermissionTitle,
+                        message: photoPermissionMessage,
+                        buttonTitle: photoPermissionButtonTitle,
+                        action: handlePhotoPermissionAction
+                    )
+                }
+
+                if viewModel.needsContactPermissionAttention {
+                    permissionCard(
+                        icon: "person.2.fill",
+                        title: contactPermissionTitle,
+                        message: contactPermissionMessage,
+                        buttonTitle: contactPermissionButtonTitle,
+                        action: handleContactPermissionAction
+                    )
+                }
+            }
+            .transition(.opacity.combined(with: .move(edge: .top)))
+        }
+    }
+
+    @ViewBuilder
+    private var cacheStatusCard: some View {
+        if viewModel.isUsingCachedResults && viewModel.isScanning {
+            HStack(spacing: 12) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+                    .frame(width: 42, height: 42)
+                    .background(AppPalette.elevatedBase.opacity(0.72), in: .circle)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Showing cached results")
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Text("Refreshing in background. Your current review queue stays available while scan totals update.")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AppPalette.mutedText)
+                        .lineSpacing(2)
+                }
+            }
+            .padding(16)
+            .memoryCard(cornerRadius: 26)
+            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+        }
     }
 
     @ViewBuilder
@@ -219,6 +276,69 @@ struct DashboardView: View {
         .memoryCard(cornerRadius: 26)
     }
 
+    private var photoPermissionTitle: String {
+        switch viewModel.access {
+        case .limited:
+            "Limited Photo Access"
+        case .denied, .restricted:
+            "Photo Access Needed"
+        case .notDetermined:
+            "Photo Access Needed"
+        case .authorized, .unknown:
+            viewModel.access.displayTitle
+        }
+    }
+
+    private var photoPermissionMessage: String {
+        switch viewModel.access {
+        case .limited:
+            "Memory Cleaner AI can only scan the photos and videos you selected. Grant full access to scan your entire photo library."
+        case .denied, .restricted:
+            "Memory Cleaner AI needs photo access to scan for duplicates, similar photos, screenshots, blurry photos, and large videos."
+        case .notDetermined:
+            "Grant Photos access to scan your photos and videos. Nothing is deleted automatically."
+        case .authorized, .unknown:
+            viewModel.access.displayMessage
+        }
+    }
+
+    private var photoPermissionButtonTitle: String {
+        switch viewModel.access {
+        case .limited:
+            "Update Photo Access"
+        case .notDetermined:
+            "Grant Access"
+        default:
+            "Open Settings"
+        }
+    }
+
+    private var contactPermissionTitle: String {
+        switch viewModel.contactAccess {
+        case .denied, .restricted:
+            "Contacts Access Needed"
+        case .notDetermined:
+            "Contacts Access Needed"
+        case .limited, .authorized, .unknown:
+            viewModel.contactAccess.displayTitle
+        }
+    }
+
+    private var contactPermissionMessage: String {
+        switch viewModel.contactAccess {
+        case .denied, .restricted:
+            "Memory Cleaner AI needs contacts access to find duplicate contacts."
+        case .notDetermined:
+            "Grant Contacts access to find duplicate contacts and prepare safe merge recommendations."
+        case .limited, .authorized, .unknown:
+            viewModel.contactAccess.displayMessage
+        }
+    }
+
+    private var contactPermissionButtonTitle: String {
+        viewModel.contactAccess == .notDetermined ? "Grant Access" : "Open Settings"
+    }
+
     private var heroValue: String {
         if viewModel.isScanning {
             return viewModel.scanProgress.formatted(.percent.precision(.fractionLength(0)))
@@ -244,6 +364,62 @@ struct DashboardView: View {
         if viewModel.phase == .ready { return "Scan Again" }
         if viewModel.phase == .cleaned { return "Rescan Library" }
         return "Start Smart Scan"
+    }
+
+    private func permissionCard(icon: String, title: String, message: String, buttonTitle: String, action: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: icon)
+                    .font(.title3.weight(.black))
+                    .foregroundStyle(AppPalette.ink)
+                    .frame(width: 44, height: 44)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 16, style: .continuous))
+                    .shadow(color: AppPalette.acid.opacity(0.22), radius: 14, y: 8)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(title)
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Text(message)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AppPalette.mutedText)
+                        .lineSpacing(2)
+                }
+            }
+
+            Button(action: action) {
+                Text(buttonTitle)
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .premiumGlassControl(cornerRadius: 22)
+            }
+            .buttonStyle(PremiumPressButtonStyle())
+        }
+        .padding(16)
+        .memoryCard(cornerRadius: 28)
+    }
+
+    private func handlePhotoPermissionAction() {
+        if viewModel.access == .notDetermined {
+            Task { await viewModel.startSmartScan() }
+            return
+        }
+        openSettings()
+    }
+
+    private func handleContactPermissionAction() {
+        if viewModel.contactAccess == .notDetermined {
+            Task { await viewModel.startSmartScan() }
+            return
+        }
+        openSettings()
+    }
+
+    private func openSettings() {
+        guard let settingsURL = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(settingsURL)
     }
 
     private func statPill(_ title: String, value: String, icon: String) -> some View {
