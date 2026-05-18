@@ -14,7 +14,9 @@ struct ReviewSheetView: View {
     @State private var isPhotoGridPreparing: Bool = true
     @State private var isShowingContactConfirmation: Bool = false
     @State private var isShowingVideoConfirmation: Bool = false
+    @State private var isShowingSortSheet: Bool = false
     @State private var compressionLevel: VideoCompressionLevel = .balanced
+    @State private var activeSortOption: ReviewSortOption
 
     init(cluster: CleanerCluster, viewModel: CleanerViewModel) {
         self.cluster = cluster
@@ -26,6 +28,7 @@ struct ReviewSheetView: View {
         _selectedContactIDs = State(initialValue: Set(contacts.filter { !$0.isKeeper && !$0.isProtected }.map(\.id)))
         _selectedVideoIDs = State(initialValue: Set(videos.filter { $0.isSelectedByDefault && !$0.isProtected }.map(\.id)))
         _isPhotoGridPreparing = State(initialValue: cluster.kind != .contacts && cluster.kind != .videos && tiles.contains { $0.assetIdentifier != nil })
+        _activeSortOption = State(initialValue: Self.persistedSortOption(for: cluster.kind))
     }
 
     var body: some View {
@@ -42,6 +45,7 @@ struct ReviewSheetView: View {
                             }
 
                             contactsSummaryCard
+                            sortControl
 
                             if !viewModel.contactAccess.canRead {
                                 EmptyView()
@@ -60,6 +64,7 @@ struct ReviewSheetView: View {
                             }
 
                             videoSummaryCard
+                            sortControl
                             compressionLevelSelector
 
                             if !viewModel.access.canRead {
@@ -79,6 +84,7 @@ struct ReviewSheetView: View {
                             }
 
                             summaryCard
+                            sortControl
 
                             if isPhotoGridPreparing {
                                 PhotoGridLoadingView(tileCount: max(6, displayTileCount))
@@ -121,6 +127,15 @@ struct ReviewSheetView: View {
                 } else {
                     actionBar
                 }
+            }
+            .sheet(isPresented: $isShowingSortSheet) {
+                SortReviewSheetView(
+                    kind: cluster.kind,
+                    selectedOption: activeSort,
+                    onSelect: applySortOption
+                )
+                .presentationDetents([.medium, .large])
+                .presentationContentInteraction(.scrolls)
             }
             .sheet(item: $previewTile) { tile in
                 PhotoPreviewSheetView(
@@ -170,7 +185,7 @@ struct ReviewSheetView: View {
         .sensoryFeedback(.selection, trigger: selectedContactIDs.count)
         .sensoryFeedback(.selection, trigger: selectedVideoIDs.count)
         .task(id: cluster.id) {
-            guard !isContactsCluster, !isVideoCluster, displayTiles.contains(where: { $0.assetIdentifier != nil }) else {
+            guard !isContactsCluster, !isVideoCluster, rawDisplayTiles.contains(where: { $0.assetIdentifier != nil }) else {
                 isPhotoGridPreparing = false
                 return
             }
@@ -274,7 +289,7 @@ struct ReviewSheetView: View {
                 .buttonStyle(PremiumPressButtonStyle())
             }
 
-            ForEach(Array(cluster.photoGroups.enumerated()), id: \.element.id) { index, group in
+            ForEach(Array(sortedPhotoGroups.enumerated()), id: \.element.id) { index, group in
                 SimilarPhotoGroupView(
                     group: group,
                     selectedTileIDs: $selectedTileIDs,
@@ -287,7 +302,7 @@ struct ReviewSheetView: View {
 
     private var photoGrid: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 14)], spacing: 14) {
-            ForEach(cluster.tiles) { tile in
+            ForEach(displayTiles) { tile in
                 Button {
                     previewTile = tile
                 } label: {
@@ -561,7 +576,7 @@ struct ReviewSheetView: View {
                 .buttonStyle(PremiumPressButtonStyle())
             }
 
-            ForEach(Array(cluster.videoGroups.enumerated()), id: \.element.id) { index, group in
+            ForEach(Array(sortedVideoGroups.enumerated()), id: \.element.id) { index, group in
                 VideoCleanupGroupView(
                     group: group,
                     selectedVideoIDs: $selectedVideoIDs,
@@ -774,7 +789,7 @@ struct ReviewSheetView: View {
                 .buttonStyle(PremiumPressButtonStyle())
             }
 
-            ForEach(Array(cluster.contactGroups.enumerated()), id: \.element.id) { index, group in
+            ForEach(Array(sortedContactGroups.enumerated()), id: \.element.id) { index, group in
                 ContactCleanupGroupView(
                     group: group,
                     selectedContactIDs: $selectedContactIDs
@@ -933,8 +948,24 @@ struct ReviewSheetView: View {
         return cluster.title
     }
 
-    private var displayTiles: [PhotoTile] {
+    private var rawDisplayTiles: [PhotoTile] {
         cluster.photoGroups.isEmpty ? cluster.tiles : cluster.photoGroups.flatMap(\.tiles)
+    }
+
+    private var displayTiles: [PhotoTile] {
+        cluster.photoGroups.isEmpty ? sortedPhotoTiles(cluster.tiles) : sortedPhotoGroups.flatMap(\.tiles)
+    }
+
+    private var sortedPhotoGroups: [CleanerPhotoGroup] {
+        sortedPhotoGroups(cluster.photoGroups)
+    }
+
+    private var sortedVideoGroups: [VideoCleanupGroup] {
+        sortedVideoGroups(cluster.videoGroups)
+    }
+
+    private var sortedContactGroups: [ContactCleanupGroup] {
+        sortedContactGroups(cluster.contactGroups)
     }
 
     private var displayTileCount: Int {
@@ -969,7 +1000,7 @@ struct ReviewSheetView: View {
     }
 
     private var allVideos: [VideoCleanupItem] {
-        cluster.videoGroups.flatMap(\.videos)
+        sortedVideoGroups.flatMap(\.videos)
     }
 
     private var uniqueVideos: [VideoCleanupItem] {
@@ -1100,6 +1131,46 @@ struct ReviewSheetView: View {
         return "\(cluster.videoGroups.count) sections found. Large videos are selected for compression and favorites are protected."
     }
 
+    private var sortControl: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Review Order")
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.secondaryText)
+                Text(activeSort.title(for: cluster.kind))
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+            }
+
+            Spacer(minLength: 10)
+
+            Button {
+                isShowingSortSheet = true
+            } label: {
+                Label("Sort: \(activeSort.shortTitle(for: cluster.kind))", systemImage: "arrow.up.arrow.down")
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.ink)
+                    .lineLimit(1)
+                    .padding(.horizontal, 12)
+                    .frame(height: 44)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 22, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(AppPalette.primaryText.opacity(0.18), lineWidth: 1) }
+                    .shadow(color: AppPalette.acid.opacity(0.22), radius: 12, y: 7)
+            }
+            .buttonStyle(PremiumPressButtonStyle())
+            .accessibilityLabel("Sort review results")
+        }
+        .padding(14)
+        .memoryCard(cornerRadius: 24)
+    }
+
+    private var activeSort: ReviewSortOption {
+        let availableOptions = ReviewSortOption.options(for: cluster.kind)
+        return availableOptions.contains(activeSortOption) ? activeSortOption : .appRecommendations
+    }
+
     private func metric(_ title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(value)
@@ -1114,6 +1185,268 @@ struct ReviewSheetView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
         .premiumGlassControl(cornerRadius: 17)
+    }
+
+    private func sortedPhotoGroups(_ groups: [CleanerPhotoGroup]) -> [CleanerPhotoGroup] {
+        groups.sorted { lhs, rhs in
+            comparePhotoGroups(lhs, rhs, using: activeSort)
+        }
+    }
+
+    private func sortedPhotoTiles(_ tiles: [PhotoTile]) -> [PhotoTile] {
+        tiles.sorted { lhs, rhs in
+            comparePhotoTiles(lhs, rhs, using: activeSort)
+        }
+    }
+
+    private func sortedVideoGroups(_ groups: [VideoCleanupGroup]) -> [VideoCleanupGroup] {
+        groups
+            .map { group in
+                VideoCleanupGroup(
+                    id: group.id,
+                    title: group.title,
+                    subtitle: group.subtitle,
+                    videos: sortedVideos(group.videos),
+                    suggestedAction: group.suggestedAction,
+                    confidence: group.confidence
+                )
+            }
+            .sorted { lhs, rhs in
+                compareVideoGroups(lhs, rhs, using: activeSort)
+            }
+    }
+
+    private func sortedVideos(_ videos: [VideoCleanupItem]) -> [VideoCleanupItem] {
+        videos.sorted { lhs, rhs in
+            compareVideos(lhs, rhs, using: activeSort)
+        }
+    }
+
+    private func sortedContactGroups(_ groups: [ContactCleanupGroup]) -> [ContactCleanupGroup] {
+        groups
+            .map { group in
+                ContactCleanupGroup(
+                    id: group.id,
+                    title: group.title,
+                    subtitle: group.subtitle,
+                    contacts: sortedContacts(group.contacts),
+                    recommendedKeeperID: group.recommendedKeeperID,
+                    suggestedAction: group.suggestedAction,
+                    confidence: group.confidence
+                )
+            }
+            .sorted { lhs, rhs in
+                compareContactGroups(lhs, rhs, using: activeSort)
+            }
+    }
+
+    private func sortedContacts(_ contacts: [ContactCleanupItem]) -> [ContactCleanupItem] {
+        contacts.sorted { lhs, rhs in
+            if lhs.isKeeper != rhs.isKeeper { return lhs.isKeeper && !rhs.isKeeper }
+            return lhs.qualityScore > rhs.qualityScore
+        }
+    }
+
+    private func comparePhotoGroups(_ lhs: CleanerPhotoGroup, _ rhs: CleanerPhotoGroup, using option: ReviewSortOption) -> Bool {
+        switch option {
+        case .dateNewest:
+            return newestPhotoDate(in: lhs) > newestPhotoDate(in: rhs)
+        case .dateOldest:
+            return oldestPhotoDate(in: lhs) < oldestPhotoDate(in: rhs)
+        case .sizeLargest:
+            return lhs.reclaimableMB == rhs.reclaimableMB ? lhs.tiles.count > rhs.tiles.count : lhs.reclaimableMB > rhs.reclaimableMB
+        case .sizeSmallest:
+            return lhs.reclaimableMB == rhs.reclaimableMB ? lhs.tiles.count < rhs.tiles.count : lhs.reclaimableMB < rhs.reclaimableMB
+        case .location:
+            return locationScore(lhs.tiles) == locationScore(rhs.tiles) ? lhs.reclaimableMB > rhs.reclaimableMB : locationScore(lhs.tiles) > locationScore(rhs.tiles)
+        case .selectedFirst:
+            return selectedPhotoCount(lhs) == selectedPhotoCount(rhs) ? lhs.reclaimableMB > rhs.reclaimableMB : selectedPhotoCount(lhs) > selectedPhotoCount(rhs)
+        case .keepRecommendationsFirst:
+            return lhs.recommendedKeepCount == rhs.recommendedKeepCount ? lhs.confidence > rhs.confidence : lhs.recommendedKeepCount > rhs.recommendedKeepCount
+        case .favoritesFirst:
+            return favoritePhotoCount(lhs) == favoritePhotoCount(rhs) ? lhs.confidence > rhs.confidence : favoritePhotoCount(lhs) > favoritePhotoCount(rhs)
+        case .confidenceHighest:
+            return lhs.confidence == rhs.confidence ? lhs.reclaimableMB > rhs.reclaimableMB : lhs.confidence > rhs.confidence
+        case .category:
+            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+        default:
+            return photoRecommendationScore(lhs) == photoRecommendationScore(rhs) ? lhs.reclaimableMB > rhs.reclaimableMB : photoRecommendationScore(lhs) > photoRecommendationScore(rhs)
+        }
+    }
+
+    private func comparePhotoTiles(_ lhs: PhotoTile, _ rhs: PhotoTile, using option: ReviewSortOption) -> Bool {
+        switch option {
+        case .dateNewest:
+            return lhs.creationTime > rhs.creationTime
+        case .dateOldest:
+            return lhs.creationTime < rhs.creationTime
+        case .sizeLargest:
+            return lhs.estimatedSizeMB == rhs.estimatedSizeMB ? lhs.qualityScore < rhs.qualityScore : lhs.estimatedSizeMB > rhs.estimatedSizeMB
+        case .sizeSmallest:
+            return lhs.estimatedSizeMB == rhs.estimatedSizeMB ? lhs.qualityScore > rhs.qualityScore : lhs.estimatedSizeMB < rhs.estimatedSizeMB
+        case .location:
+            return lhs.hasLocation == rhs.hasLocation ? lhs.creationTime > rhs.creationTime : lhs.hasLocation && !rhs.hasLocation
+        case .selectedFirst:
+            return selectedTileIDs.contains(lhs.id) == selectedTileIDs.contains(rhs.id) ? lhs.estimatedSizeMB > rhs.estimatedSizeMB : selectedTileIDs.contains(lhs.id) && !selectedTileIDs.contains(rhs.id)
+        case .keepRecommendationsFirst:
+            return lhs.isKeeper == rhs.isKeeper ? lhs.qualityScore > rhs.qualityScore : lhs.isKeeper && !rhs.isKeeper
+        case .favoritesFirst:
+            return lhs.isFavorite == rhs.isFavorite ? lhs.qualityScore > rhs.qualityScore : lhs.isFavorite && !rhs.isFavorite
+        case .confidenceHighest:
+            return lhs.qualityScore == rhs.qualityScore ? lhs.estimatedSizeMB > rhs.estimatedSizeMB : lhs.qualityScore > rhs.qualityScore
+        case .category:
+            return (lhs.primaryBadge ?? "Other").localizedStandardCompare(rhs.primaryBadge ?? "Other") == .orderedAscending
+        default:
+            return photoTileRecommendationScore(lhs) == photoTileRecommendationScore(rhs) ? lhs.estimatedSizeMB > rhs.estimatedSizeMB : photoTileRecommendationScore(lhs) > photoTileRecommendationScore(rhs)
+        }
+    }
+
+    private func compareVideoGroups(_ lhs: VideoCleanupGroup, _ rhs: VideoCleanupGroup, using option: ReviewSortOption) -> Bool {
+        switch option {
+        case .dateNewest:
+            return newestVideoDate(in: lhs) > newestVideoDate(in: rhs)
+        case .dateOldest:
+            return oldestVideoDate(in: lhs) < oldestVideoDate(in: rhs)
+        case .sizeLargest:
+            return videoOriginalSize(lhs) > videoOriginalSize(rhs)
+        case .sizeSmallest:
+            return videoOriginalSize(lhs) < videoOriginalSize(rhs)
+        case .durationLongest:
+            return maxVideoDuration(lhs) > maxVideoDuration(rhs)
+        case .durationShortest:
+            return minVideoDuration(lhs) < minVideoDuration(rhs)
+        case .location:
+            return locationScore(lhs.videos) == locationScore(rhs.videos) ? videoOriginalSize(lhs) > videoOriginalSize(rhs) : locationScore(lhs.videos) > locationScore(rhs.videos)
+        case .resolution:
+            return maxVideoResolution(lhs) == maxVideoResolution(rhs) ? videoOriginalSize(lhs) > videoOriginalSize(rhs) : maxVideoResolution(lhs) > maxVideoResolution(rhs)
+        case .compressionSavingsHighest:
+            return videoSavings(lhs) > videoSavings(rhs)
+        case .selectedFirst:
+            return selectedVideoCount(lhs) == selectedVideoCount(rhs) ? videoSavings(lhs) > videoSavings(rhs) : selectedVideoCount(lhs) > selectedVideoCount(rhs)
+        case .screenRecordingsFirst:
+            return screenRecordingCount(lhs) == screenRecordingCount(rhs) ? videoSavings(lhs) > videoSavings(rhs) : screenRecordingCount(lhs) > screenRecordingCount(rhs)
+        case .confidenceHighest:
+            return lhs.confidence == rhs.confidence ? videoSavings(lhs) > videoSavings(rhs) : lhs.confidence > rhs.confidence
+        default:
+            return videoRecommendationScore(lhs) == videoRecommendationScore(rhs) ? videoSavings(lhs) > videoSavings(rhs) : videoRecommendationScore(lhs) > videoRecommendationScore(rhs)
+        }
+    }
+
+    private func compareVideos(_ lhs: VideoCleanupItem, _ rhs: VideoCleanupItem, using option: ReviewSortOption) -> Bool {
+        switch option {
+        case .dateNewest:
+            return lhs.creationTime > rhs.creationTime
+        case .dateOldest:
+            return lhs.creationTime < rhs.creationTime
+        case .sizeLargest:
+            return lhs.originalSizeMB > rhs.originalSizeMB
+        case .sizeSmallest:
+            return lhs.originalSizeMB < rhs.originalSizeMB
+        case .durationLongest:
+            return lhs.durationSeconds > rhs.durationSeconds
+        case .durationShortest:
+            return lhs.durationSeconds < rhs.durationSeconds
+        case .location:
+            return lhs.hasLocation == rhs.hasLocation ? lhs.creationTime > rhs.creationTime : lhs.hasLocation && !rhs.hasLocation
+        case .resolution:
+            return lhs.resolutionSortRank == rhs.resolutionSortRank ? lhs.originalSizeMB > rhs.originalSizeMB : lhs.resolutionSortRank > rhs.resolutionSortRank
+        case .compressionSavingsHighest:
+            return lhs.balancedSavingsMB > rhs.balancedSavingsMB
+        case .selectedFirst:
+            return selectedVideoIDs.contains(lhs.id) == selectedVideoIDs.contains(rhs.id) ? lhs.balancedSavingsMB > rhs.balancedSavingsMB : selectedVideoIDs.contains(lhs.id) && !selectedVideoIDs.contains(rhs.id)
+        case .screenRecordingsFirst:
+            let lhsIsRecording = lhs.badges.contains("Screen Recording")
+            let rhsIsRecording = rhs.badges.contains("Screen Recording")
+            return lhsIsRecording == rhsIsRecording ? lhs.balancedSavingsMB > rhs.balancedSavingsMB : lhsIsRecording && !rhsIsRecording
+        default:
+            return videoItemRecommendationScore(lhs) == videoItemRecommendationScore(rhs) ? lhs.balancedSavingsMB > rhs.balancedSavingsMB : videoItemRecommendationScore(lhs) > videoItemRecommendationScore(rhs)
+        }
+    }
+
+    private func compareContactGroups(_ lhs: ContactCleanupGroup, _ rhs: ContactCleanupGroup, using option: ReviewSortOption) -> Bool {
+        switch option {
+        case .confidenceHighest:
+            return lhs.confidence == rhs.confidence ? lhs.contacts.count > rhs.contacts.count : lhs.confidence > rhs.confidence
+        case .nameAZ:
+            return primaryContactName(lhs).localizedStandardCompare(primaryContactName(rhs)) == .orderedAscending
+        case .nameZA:
+            return primaryContactName(lhs).localizedStandardCompare(primaryContactName(rhs)) == .orderedDescending
+        case .duplicatesMost:
+            return lhs.contacts.count == rhs.contacts.count ? lhs.confidence > rhs.confidence : lhs.contacts.count > rhs.contacts.count
+        case .mostCompleteFirst:
+            return contactCompletenessScore(lhs) == contactCompletenessScore(rhs) ? lhs.confidence > rhs.confidence : contactCompletenessScore(lhs) > contactCompletenessScore(rhs)
+        case .missingInformationFirst:
+            return missingContactInfoScore(lhs) == missingContactInfoScore(rhs) ? lhs.confidence > rhs.confidence : missingContactInfoScore(lhs) > missingContactInfoScore(rhs)
+        case .selectedFirst:
+            return selectedContactCount(lhs) == selectedContactCount(rhs) ? lhs.confidence > rhs.confidence : selectedContactCount(lhs) > selectedContactCount(rhs)
+        default:
+            return contactRecommendationScore(lhs) == contactRecommendationScore(rhs) ? lhs.contacts.count > rhs.contacts.count : contactRecommendationScore(lhs) > contactRecommendationScore(rhs)
+        }
+    }
+
+    private func photoRecommendationScore(_ group: CleanerPhotoGroup) -> Double {
+        let protectedPenalty = Double(favoritePhotoCount(group)) * 0.08
+        return group.confidence * 1000 + Double(group.reclaimableMB) + Double(group.selectedDeletionCount * 22) - protectedPenalty
+    }
+
+    private func photoTileRecommendationScore(_ tile: PhotoTile) -> Double {
+        let selectedBoost = selectedTileIDs.contains(tile.id) ? 180.0 : 0.0
+        let keepPenalty = tile.isKeeper || tile.isFavorite ? -240.0 : 0.0
+        let lowQualityBoost = tile.isLowerQuality ? 120.0 : 0.0
+        return Double(tile.qualityScore) + Double(tile.estimatedSizeMB) + selectedBoost + lowQualityBoost + keepPenalty
+    }
+
+    private func videoRecommendationScore(_ group: VideoCleanupGroup) -> Double {
+        group.confidence * 1000 + Double(videoSavings(group)) + Double(group.selectedCleanupCount * 26) - Double(group.videos.filter(\.isProtected).count * 40)
+    }
+
+    private func videoItemRecommendationScore(_ video: VideoCleanupItem) -> Double {
+        let selectedBoost = video.isSelectedByDefault ? 220.0 : 0.0
+        let protectedPenalty = video.isProtected ? -320.0 : 0.0
+        let recordingBoost = video.badges.contains("Screen Recording") ? 100.0 : 0.0
+        return Double(video.balancedSavingsMB) + selectedBoost + recordingBoost + protectedPenalty
+    }
+
+    private func contactRecommendationScore(_ group: ContactCleanupGroup) -> Double {
+        group.confidence * 1000 + Double(group.contacts.count * 45) + Double(contactCompletenessScore(group))
+    }
+
+    private func newestPhotoDate(in group: CleanerPhotoGroup) -> TimeInterval { group.tiles.map(\.creationTime).max() ?? 0 }
+    private func oldestPhotoDate(in group: CleanerPhotoGroup) -> TimeInterval { group.tiles.map(\.creationTime).min() ?? 0 }
+    private func selectedPhotoCount(_ group: CleanerPhotoGroup) -> Int { group.tiles.filter { selectedTileIDs.contains($0.id) }.count }
+    private func favoritePhotoCount(_ group: CleanerPhotoGroup) -> Int { group.tiles.filter(\.isFavorite).count }
+    private func locationScore(_ tiles: [PhotoTile]) -> Int { tiles.filter(\.hasLocation).count }
+    private func newestVideoDate(in group: VideoCleanupGroup) -> TimeInterval { group.videos.map(\.creationTime).max() ?? 0 }
+    private func oldestVideoDate(in group: VideoCleanupGroup) -> TimeInterval { group.videos.map(\.creationTime).min() ?? 0 }
+    private func videoOriginalSize(_ group: VideoCleanupGroup) -> Int { group.videos.reduce(0) { $0 + $1.originalSizeMB } }
+    private func videoSavings(_ group: VideoCleanupGroup) -> Int { group.videos.reduce(0) { $0 + $1.balancedSavingsMB } }
+    private func maxVideoDuration(_ group: VideoCleanupGroup) -> Double { group.videos.map(\.durationSeconds).max() ?? 0 }
+    private func minVideoDuration(_ group: VideoCleanupGroup) -> Double { group.videos.map(\.durationSeconds).min() ?? 0 }
+    private func maxVideoResolution(_ group: VideoCleanupGroup) -> Int { group.videos.map(\.resolutionSortRank).max() ?? 0 }
+    private func selectedVideoCount(_ group: VideoCleanupGroup) -> Int { group.videos.filter { selectedVideoIDs.contains($0.id) }.count }
+    private func screenRecordingCount(_ group: VideoCleanupGroup) -> Int { group.videos.filter { $0.badges.contains("Screen Recording") }.count }
+    private func locationScore(_ videos: [VideoCleanupItem]) -> Int { videos.filter(\.hasLocation).count }
+    private func primaryContactName(_ group: ContactCleanupGroup) -> String { group.contacts.first(where: \.isKeeper)?.displayName ?? group.contacts.first?.displayName ?? group.title }
+    private func selectedContactCount(_ group: ContactCleanupGroup) -> Int { group.contacts.filter { selectedContactIDs.contains($0.id) }.count }
+    private func contactCompletenessScore(_ group: ContactCleanupGroup) -> Int { group.contacts.map(\.qualityScore).max() ?? 0 }
+    private func missingContactInfoScore(_ group: ContactCleanupGroup) -> Int { group.contacts.filter { $0.phoneNumber == nil || $0.emailAddress == nil }.count }
+
+    private func applySortOption(_ option: ReviewSortOption) {
+        withAnimation(.smooth(duration: 0.22)) {
+            activeSortOption = option
+            Self.persistSortOption(option, for: cluster.kind)
+            isShowingSortSheet = false
+        }
+    }
+
+    private static func persistedSortOption(for kind: ClusterKind) -> ReviewSortOption {
+        let key = "reviewSortOption.\(kind.rawValue)"
+        guard let rawValue = UserDefaults.standard.string(forKey: key), let option = ReviewSortOption(rawValue: rawValue) else { return .appRecommendations }
+        return ReviewSortOption.options(for: kind).contains(option) ? option : .appRecommendations
+    }
+
+    private static func persistSortOption(_ option: ReviewSortOption, for kind: ClusterKind) {
+        UserDefaults.standard.set(option.rawValue, forKey: "reviewSortOption.\(kind.rawValue)")
     }
 
     private func toggle(_ tile: PhotoTile) {
@@ -1161,6 +1494,116 @@ struct ReviewSheetView: View {
 
         guard let settingsURL = URL(string: UIApplication.openSettingsURLString) else { return }
         UIApplication.shared.open(settingsURL)
+    }
+}
+
+private struct SortReviewSheetView: View {
+    let kind: ClusterKind
+    let selectedOption: ReviewSortOption
+    let onSelect: (ReviewSortOption) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    private var options: [ReviewSortOption] {
+        ReviewSortOption.options(for: kind)
+    }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [AppPalette.secondaryBackground, AppPalette.background, .black],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    header
+
+                    LazyVStack(spacing: 10) {
+                        ForEach(options) { option in
+                            Button {
+                                onSelect(option)
+                            } label: {
+                                sortOptionRow(option)
+                            }
+                            .buttonStyle(PremiumPressButtonStyle())
+                        }
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+                .padding(.bottom, 28)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .tint(AppPalette.acid)
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Sort Review")
+                    .font(.system(.title2, weight: .black).width(.compressed))
+                    .foregroundStyle(AppPalette.primaryText)
+                Text("Change the order without changing selected items, keep recommendations, or cleanup logic.")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineSpacing(2)
+            }
+
+            Spacer(minLength: 10)
+
+            Button("Cancel") {
+                dismiss()
+            }
+            .font(.headline.weight(.black))
+            .foregroundStyle(AppPalette.acid)
+            .frame(minHeight: 44)
+        }
+        .padding(18)
+        .background(alignment: .topTrailing) {
+            Circle()
+                .fill(AppPalette.acid.opacity(0.18))
+                .frame(width: 150, height: 150)
+                .blur(radius: 32)
+                .offset(x: 58, y: -76)
+        }
+        .memoryCard(cornerRadius: 30)
+    }
+
+    private func sortOptionRow(_ option: ReviewSortOption) -> some View {
+        let isSelected = selectedOption == option
+
+        return HStack(alignment: .top, spacing: 12) {
+            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                .font(.title3.weight(.black))
+                .foregroundStyle(isSelected ? AppPalette.acid : AppPalette.secondaryText)
+                .symbolEffect(.pulse, value: isSelected)
+                .frame(width: 28, height: 28)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(option.title(for: kind))
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                    .multilineTextAlignment(.leading)
+                Text(option.description(for: kind))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineSpacing(2)
+                    .multilineTextAlignment(.leading)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(15)
+        .background(isSelected ? AppPalette.acid.opacity(0.12) : AppPalette.elevatedBase.opacity(0.54), in: .rect(cornerRadius: 24, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(isSelected ? AppPalette.acid : AppPalette.border.opacity(0.56), lineWidth: isSelected ? 2 : 1)
+        }
+        .shadow(color: isSelected ? AppPalette.acid.opacity(0.16) : .black.opacity(0.22), radius: isSelected ? 14 : 8, y: 6)
+        .contentShape(.rect(cornerRadius: 24, style: .continuous))
     }
 }
 

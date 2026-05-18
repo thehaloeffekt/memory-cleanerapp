@@ -263,7 +263,9 @@ nonisolated enum VideoLibraryService {
             isProtected: info.isFavorite,
             isRecommendedDeletion: false,
             badges: badges(for: info, action: action),
-            cleanupAction: action
+            cleanupAction: action,
+            creationTime: info.creationTime,
+            hasLocation: info.hasLocation
         )
     }
 
@@ -502,6 +504,10 @@ nonisolated private struct VideoAssetInfo: Hashable, Sendable {
     var locationText: String {
         guard let locationLatitude, let locationLongitude else { return "Not available" }
         return String(format: "%.4f, %.4f", locationLatitude, locationLongitude)
+    }
+
+    var hasLocation: Bool {
+        locationLatitude != nil && locationLongitude != nil
     }
 
     private var mediaSubtypes: PHAssetMediaSubtype {

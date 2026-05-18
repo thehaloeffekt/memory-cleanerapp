@@ -407,7 +407,9 @@ nonisolated enum PhotoLibraryService {
                 isScreenshot: info.isScreenshot,
                 isEdited: info.isEdited,
                 isLowerQuality: !info.isScreenshot,
-                primaryBadge: info.isFavorite ? "Favorite — Keep" : badge
+                primaryBadge: info.isFavorite ? "Favorite — Keep" : badge,
+                creationTime: info.creationTime,
+                hasLocation: info.hasLocation
             )
         }
         let reclaimableMB = tiles
@@ -457,7 +459,9 @@ nonisolated enum PhotoLibraryService {
                     isScreenshot: info.isScreenshot,
                     isEdited: info.isEdited,
                     isLowerQuality: category == .similarPhotos && score <= keeperScore - 7,
-                    primaryBadge: category.primaryBadge(isKeeper: isKeeper, isFavorite: info.isFavorite)
+                    primaryBadge: category.primaryBadge(isKeeper: isKeeper, isFavorite: info.isFavorite),
+                    creationTime: info.creationTime,
+                    hasLocation: info.hasLocation
                 )
             }
             let reclaimableMB = tiles
@@ -838,6 +842,7 @@ nonisolated private struct PhotoAssetInfo: Sendable, Hashable {
     let sourceIndex: Int
     let visualHash: UInt64?
     let focusScore: Double?
+    let hasLocation: Bool
 
     init(asset: PHAsset, sourceIndex: Int, visualHash: UInt64?, focusScore: Double?) {
         let creationDate = asset.creationDate ?? .distantPast
@@ -856,6 +861,7 @@ nonisolated private struct PhotoAssetInfo: Sendable, Hashable {
         self.sourceIndex = sourceIndex
         self.visualHash = visualHash
         self.focusScore = focusScore
+        self.hasLocation = asset.location != nil
     }
 
     var estimatedSizeMB: Int {

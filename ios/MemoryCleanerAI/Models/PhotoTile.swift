@@ -12,6 +12,8 @@ nonisolated struct PhotoTile: Identifiable, Hashable, Sendable {
     let isEdited: Bool
     let isLowerQuality: Bool
     let primaryBadge: String?
+    let creationTime: TimeInterval
+    let hasLocation: Bool
 
     init(
         id: String,
@@ -24,7 +26,9 @@ nonisolated struct PhotoTile: Identifiable, Hashable, Sendable {
         isScreenshot: Bool = false,
         isEdited: Bool = false,
         isLowerQuality: Bool = false,
-        primaryBadge: String? = nil
+        primaryBadge: String? = nil,
+        creationTime: TimeInterval = 0,
+        hasLocation: Bool = false
     ) {
         self.id = id
         self.symbolName = symbolName
@@ -37,5 +41,7 @@ nonisolated struct PhotoTile: Identifiable, Hashable, Sendable {
         self.isEdited = isEdited
         self.isLowerQuality = isLowerQuality
         self.primaryBadge = primaryBadge
+        self.creationTime = creationTime
+        self.hasLocation = hasLocation
     }
 }

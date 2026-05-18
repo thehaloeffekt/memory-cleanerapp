@@ -21,8 +21,17 @@ nonisolated struct VideoCleanupItem: Identifiable, Hashable, Sendable {
     let isRecommendedDeletion: Bool
     let badges: [String]
     let cleanupAction: String
+    let creationTime: TimeInterval
+    let hasLocation: Bool
 
     var balancedSavingsMB: Int {
         max(0, originalSizeMB - balancedCompressedSizeMB)
+    }
+
+    var resolutionSortRank: Int {
+        if resolutionLabel.localizedCaseInsensitiveContains("4K") { return 4 }
+        if resolutionLabel.localizedCaseInsensitiveContains("1080") { return 3 }
+        if resolutionLabel.localizedCaseInsensitiveContains("720") { return 2 }
+        return 1
     }
 }
