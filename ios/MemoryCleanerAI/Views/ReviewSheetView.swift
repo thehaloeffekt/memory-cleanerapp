@@ -47,89 +47,20 @@ struct ReviewSheetView: View {
         ZStack {
             sheetBackground
 
-            ScrollView {
-                VStack(spacing: 22) {
-                    fullScreenHeader
+            VStack(spacing: 0) {
+                fixedReviewHeader
+                    .zIndex(2)
 
-                    if isContactsCluster {
-                        if !viewModel.contactAccess.canRead {
-                            contactsPermissionCard
-                                .contentReveal(delay: 0.02)
-                        }
-
-                        contactsSummaryCard
-
-                        if !viewModel.contactAccess.canRead {
-                            EmptyView()
-                        } else if cluster.contactGroups.isEmpty {
-                            contactsEmptyState
-                                .transition(.opacity.combined(with: .move(edge: .bottom)))
-                        } else {
-                            contactGroupedResults
-                        }
-
-                        contactsSafetyCard
-                    } else if isVideoCluster {
-                        if isCompressedVideoCluster {
-                            compressedVideoSummaryCard
-
-                            if viewModel.compressedVideoRecords.isEmpty {
-                                compressedVideoEmptyState
-                                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                            } else {
-                                compressedVideoManagementList
-                            }
-
-                            compressedVideoSafetyCard
-                        } else {
-                            if viewModel.access == .limited {
-                                videoLimitedPermissionCard
-                                    .contentReveal(delay: 0.02)
-                            }
-
-                            videoSummaryCard
-                            compressionLevelSelector
-                            videoCompressionEducationCard
-
-                            if !viewModel.access.canRead {
-                                EmptyView()
-                            } else if cluster.videoGroups.isEmpty {
-                                videoEmptyState
-                                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                            } else {
-                                videoGroupedResults
-                            }
-
-                            videoSafetyCard
-                        }
-                    } else {
-                        if viewModel.access == .limited {
-                            limitedPermissionCard
-                                .contentReveal(delay: 0.02)
-                        }
-
-                        summaryCard
-
-                        if isPhotoGridPreparing {
-                            PhotoGridLoadingView(tileCount: max(6, displayTileCount))
-                                .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
-                        } else if hasNoRealResults {
-                            emptyState
-                                .transition(.opacity.combined(with: .move(edge: .bottom)))
-                        } else if cluster.photoGroups.isEmpty {
-                            photoGrid
-                        } else {
-                            groupedResults
-                        }
-
-                        safetyCard
+                ScrollView {
+                    VStack(spacing: 22) {
+                        reviewContent
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 14)
+                    .padding(.bottom, 34)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 14)
-                .padding(.bottom, 28)
+                .scrollIndicators(.hidden)
             }
-            .scrollIndicators(.hidden)
         }
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .bottom) {
@@ -303,6 +234,110 @@ struct ReviewSheetView: View {
             )
         }
         .ignoresSafeArea()
+    }
+
+    @ViewBuilder
+    private var reviewContent: some View {
+        if isContactsCluster {
+            if !viewModel.contactAccess.canRead {
+                contactsPermissionCard
+                    .contentReveal(delay: 0.02)
+            }
+
+            contactsSummaryCard
+
+            if !viewModel.contactAccess.canRead {
+                EmptyView()
+            } else if cluster.contactGroups.isEmpty {
+                contactsEmptyState
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            } else {
+                contactGroupedResults
+            }
+
+            contactsSafetyCard
+        } else if isVideoCluster {
+            if isCompressedVideoCluster {
+                compressedVideoSummaryCard
+
+                if viewModel.compressedVideoRecords.isEmpty {
+                    compressedVideoEmptyState
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                } else {
+                    compressedVideoManagementList
+                }
+
+                compressedVideoSafetyCard
+            } else {
+                if viewModel.access == .limited {
+                    videoLimitedPermissionCard
+                        .contentReveal(delay: 0.02)
+                }
+
+                videoSummaryCard
+                compressionLevelSelector
+                videoCompressionEducationCard
+
+                if !viewModel.access.canRead {
+                    EmptyView()
+                } else if cluster.videoGroups.isEmpty {
+                    videoEmptyState
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                } else {
+                    videoGroupedResults
+                }
+
+                videoSafetyCard
+            }
+        } else {
+            if viewModel.access == .limited {
+                limitedPermissionCard
+                    .contentReveal(delay: 0.02)
+            }
+
+            summaryCard
+
+            if isPhotoGridPreparing {
+                PhotoGridLoadingView(tileCount: max(6, displayTileCount))
+                    .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+            } else if hasNoRealResults {
+                emptyState
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            } else if cluster.photoGroups.isEmpty {
+                photoGrid
+            } else {
+                groupedResults
+            }
+
+            safetyCard
+        }
+    }
+
+    private var fixedReviewHeader: some View {
+        fullScreenHeader
+            .padding(.horizontal, 20)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
+            .background {
+                LinearGradient(
+                    colors: [
+                        AppPalette.void.opacity(0.96),
+                        AppPalette.background.opacity(0.88),
+                        AppPalette.background.opacity(0.58),
+                        .clear
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .ignoresSafeArea(edges: .top)
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(AppPalette.acid.opacity(0.12))
+                    .frame(height: 1)
+                    .padding(.horizontal, 32)
+                    .blur(radius: 0.5)
+            }
     }
 
     private var fullScreenHeader: some View {
