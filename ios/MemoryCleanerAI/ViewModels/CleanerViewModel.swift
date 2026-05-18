@@ -149,9 +149,10 @@ final class CleanerViewModel {
     }
 
     var reviewClusters: [CleanerCluster] {
-        guard let compressedCluster else { return clusters }
-        if clusters.contains(where: { $0.kind == .compressedVideos }) { return clusters }
-        return clusters + [compressedCluster]
+        let baseClusters = Self.deduplicatedReviewClusters(clusters)
+        guard let compressedCluster else { return baseClusters }
+        if baseClusters.contains(where: { $0.kind == .compressedVideos }) { return baseClusters }
+        return Self.deduplicatedReviewClusters(baseClusters + [compressedCluster])
     }
 
     var compressedCluster: CleanerCluster? {
@@ -303,7 +304,7 @@ final class CleanerViewModel {
                 if !launchClusters.contains(where: { $0.kind == .contacts }) {
                     launchClusters.append(contactCluster)
                 }
-                clusters = launchClusters
+                clusters = Self.deduplicatedReviewClusters(launchClusters)
                 PhotoLibraryService.preheatThumbnails(for: clusters)
             }
         }
@@ -433,7 +434,7 @@ final class CleanerViewModel {
         let contactCluster = ContactCleanupService.makeCluster(from: contactResult, access: contactAccess)
         let previousScanTotal = currentReclaimableMB
         snapshot = photoResult.snapshot
-        clusters = photoResult.clusters.filter { $0.kind != .contacts && $0.kind != .videos && $0.kind != .compressedVideos } + [videoCluster, contactCluster]
+        clusters = Self.deduplicatedReviewClusters(photoResult.clusters.filter { $0.kind != .contacts && $0.kind != .videos && $0.kind != .compressedVideos } + [videoCluster, contactCluster])
         previousReclaimableMB = previousScanTotal
         if !isAutomaticRefresh {
             reviewedClusterIDs.removeAll()
@@ -501,7 +502,7 @@ final class CleanerViewModel {
         selectedVideoIDsByCluster.removeAll()
         reviewPath.removeAll()
         previousReclaimableMB = currentReclaimableMB
-        clusters = CleanerCluster.samples
+        clusters = Self.deduplicatedReviewClusters(CleanerCluster.samples)
         cleanedMB = 0
         removedItems = 0
         phase = .ready
@@ -595,10 +596,10 @@ final class CleanerViewModel {
             screenshotCount: cachedSummary.screenshotCount,
             estimatedStorageInMB: cachedSummary.estimatedStorageInMB
         )
-        clusters = cachedSummary.clusters.compactMap { summary in
+        clusters = Self.deduplicatedReviewClusters(cachedSummary.clusters.compactMap { summary in
             guard let kind = ClusterKind(rawValue: summary.kindRawValue) else { return nil }
             return CleanerCluster(
-                id: summary.id,
+                id: Self.canonicalClusterID(for: kind, originalID: summary.id),
                 kind: kind,
                 title: summary.title,
                 subtitle: summary.subtitle,
@@ -625,7 +626,7 @@ final class CleanerViewModel {
                     estimatedReductionPercent: summary.confidence
                 ) : .empty
             )
-        }
+        })
     }
 
     private func persistCachedScanResults() {
@@ -676,6 +677,57 @@ final class CleanerViewModel {
 
     private static func cachedPreviewTiles(for kind: ClusterKind) -> [PhotoTile] {
         CleanerCluster.samples.first { $0.kind == kind }?.tiles ?? []
+    }
+
+    private static func deduplicatedReviewClusters(_ clusters: [CleanerCluster]) -> [CleanerCluster] {
+        var seenCanonicalIDs: Set<String> = []
+        var output: [CleanerCluster] = []
+        for cluster in clusters {
+            let canonicalID = canonicalClusterID(for: cluster.kind, originalID: cluster.id)
+            guard !seenCanonicalIDs.contains(canonicalID) else { continue }
+            seenCanonicalIDs.insert(canonicalID)
+            if cluster.id == canonicalID {
+                output.append(cluster)
+            } else {
+                output.append(
+                    CleanerCluster(
+                        id: canonicalID,
+                        kind: cluster.kind,
+                        title: cluster.title,
+                        subtitle: cluster.subtitle,
+                        itemCount: cluster.itemCount,
+                        reclaimableMB: cluster.reclaimableMB,
+                        confidence: cluster.confidence,
+                        tiles: cluster.tiles,
+                        photoGroups: cluster.photoGroups,
+                        contactGroups: cluster.contactGroups,
+                        contactsSummary: cluster.contactsSummary,
+                        videoGroups: cluster.videoGroups,
+                        videoSummary: cluster.videoSummary
+                    )
+                )
+            }
+        }
+        return output
+    }
+
+    private static func canonicalClusterID(for kind: ClusterKind, originalID: String) -> String {
+        switch kind {
+        case .duplicates:
+            return "exact_duplicates"
+        case .similar:
+            return "similar_shots"
+        case .screenshots:
+            return "screenshot_pileup"
+        case .blurry:
+            return "blurry_photos"
+        case .videos:
+            return "large_videos"
+        case .compressedVideos:
+            return "compressed_by_app"
+        case .contacts:
+            return "duplicate_contacts"
+        }
     }
 
     func toggleProtectedMemory(_ id: String) {

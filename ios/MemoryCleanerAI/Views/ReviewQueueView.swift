@@ -17,7 +17,7 @@ struct ReviewQueueView: View {
                         .contentReveal(delay: 0.02)
 
                     LazyVStack(spacing: 14) {
-                        ForEach(Array(viewModel.reviewClusters.enumerated()), id: \.element.id) { index, cluster in
+                        ForEach(Array(categoryClusters.enumerated()), id: \.element.id) { index, cluster in
                             ReviewCategoryCard(
                                 cluster: cluster,
                                 isReviewed: viewModel.reviewedClusterIDs.contains(cluster.id),
@@ -157,6 +157,14 @@ struct ReviewQueueView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .memoryCard(cornerRadius: 28)
             }
+        }
+    }
+
+    private var categoryClusters: [CleanerCluster] {
+        let featuredID = bestNextCluster?.id
+        return viewModel.reviewClusters.filter { cluster in
+            guard let featuredID else { return true }
+            return cluster.id != featuredID
         }
     }
 

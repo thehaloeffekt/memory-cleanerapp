@@ -219,6 +219,9 @@ struct ReviewSheetView: View {
         .onChange(of: selectedVideoIDs) { _, newValue in
             viewModel.saveVideoSelection(newValue, for: cluster.id)
         }
+        .onDisappear {
+            CompressionWakeLock.release("batch-compression")
+        }
         .task(id: cluster.id) {
             guard !isContactsCluster, !isVideoCluster, !isCompressedVideoCluster, rawDisplayTiles.contains(where: { $0.assetIdentifier != nil }) else {
                 isPhotoGridPreparing = false
@@ -2130,14 +2133,19 @@ struct ReviewSheetView: View {
         let videos = selectedVideos
         let level = compressionLevel
         guard !videos.isEmpty, !isCompressingBatchVideos else { return }
+        let startedAt = Date()
+        let totalEstimatedSeconds = VideoCompressionTimeEstimator.estimatedSeconds(for: videos, level: level)
         isCompressingBatchVideos = true
+        CompressionWakeLock.acquire("batch-compression")
         compressionErrorMessage = nil
         batchCompressionProgress = BatchVideoCompressionProgressState(
             video: videos[0],
             index: 1,
             total: videos.count,
             level: level,
-            progress: VideoCompressionProgress(stage: .preparingVideo, fraction: 0.0, isEstimated: false)
+            progress: VideoCompressionProgress(stage: .preparingVideo, fraction: 0.0, isEstimated: false),
+            startedAt: startedAt,
+            totalEstimatedSeconds: totalEstimatedSeconds
         )
 
         Task {
@@ -2151,7 +2159,9 @@ struct ReviewSheetView: View {
                             index: currentIndex,
                             total: videos.count,
                             level: level,
-                            progress: VideoCompressionProgress(stage: .preparingVideo, fraction: 0.0, isEstimated: false)
+                            progress: VideoCompressionProgress(stage: .preparingVideo, fraction: 0.0, isEstimated: false),
+                            startedAt: startedAt,
+                            totalEstimatedSeconds: totalEstimatedSeconds
                         )
                     }
                     let result = try await VideoCompressionService.compressAndSave(video: video, level: level) { progress in
@@ -2161,7 +2171,9 @@ struct ReviewSheetView: View {
                                 index: currentIndex,
                                 total: videos.count,
                                 level: level,
-                                progress: progress
+                                progress: progress,
+                                startedAt: startedAt,
+                                totalEstimatedSeconds: totalEstimatedSeconds
                             )
                         }
                     }
@@ -2173,6 +2185,7 @@ struct ReviewSheetView: View {
 
                 viewModel.recordCompressedVideos(results, moveOriginalToRecentlyDeleted: moveOriginalToRecentlyDeleted)
                 isCompressingBatchVideos = false
+                CompressionWakeLock.release("batch-compression")
                 batchCompressionProgress = nil
                 isShowingVideoCompressionPreview = false
                 cleanupCompletionNotice = MediaCleanupCompletionNotice(
@@ -2185,6 +2198,7 @@ struct ReviewSheetView: View {
                 )
             } catch {
                 isCompressingBatchVideos = false
+                CompressionWakeLock.release("batch-compression")
                 batchCompressionProgress = nil
                 compressionErrorMessage = error.localizedDescription
             }
@@ -4258,6 +4272,7 @@ private struct VideoDetailsView: View {
     @State private var isShowingCompressionConfirm: Bool = false
     @State private var isCompressing: Bool = false
     @State private var compressionProgress: VideoCompressionProgress?
+    @State private var compressionStartedAt: Date?
     @State private var compressionErrorMessage: String?
     @State private var compressionResult: SavedCompressedVideoResult?
     @State private var isShowingMoveOriginalWarning: Bool = false
@@ -4311,6 +4326,7 @@ private struct VideoDetailsView: View {
         .onDisappear {
             player?.pause()
             cancelRequest()
+            CompressionWakeLock.release("single-compression-\(video.id)")
         }
         .sheet(isPresented: $isShowingCompressionConfirm) {
             SingleVideoCompressionConfirmSheet(
@@ -4321,6 +4337,12 @@ private struct VideoDetailsView: View {
                 savingsMB: savingsMB,
                 isCompressing: isCompressing,
                 progress: compressionProgress,
+                estimatedTimeText: VideoCompressionTimeEstimator.estimateRangeText(for: video, level: compressionLevel),
+                timeRemainingText: VideoCompressionTimeEstimator.remainingText(
+                    startedAt: compressionStartedAt,
+                    progressFraction: compressionProgress?.clampedFraction ?? 0,
+                    fallbackTotalSeconds: VideoCompressionTimeEstimator.estimatedSeconds(for: video, level: compressionLevel)
+                ),
                 onCancel: { isShowingCompressionConfirm = false },
                 onConfirm: { compressSingleVideo() }
             )
@@ -4604,7 +4626,10 @@ private struct VideoDetailsView: View {
     private func compressSingleVideo() {
         guard !isCompressing else { return }
         let level = compressionLevel
+        let startedAt = Date()
         isCompressing = true
+        compressionStartedAt = startedAt
+        CompressionWakeLock.acquire("single-compression-\(video.id)")
         compressionProgress = VideoCompressionProgress(stage: .preparingVideo, fraction: 0.0, isEstimated: false)
         compressionErrorMessage = nil
         Task {
@@ -4616,11 +4641,15 @@ private struct VideoDetailsView: View {
                 }
                 onCompressionSaved(result, false)
                 isCompressing = false
+                compressionStartedAt = nil
+                CompressionWakeLock.release("single-compression-\(video.id)")
                 compressionProgress = nil
                 isShowingCompressionConfirm = false
                 compressionResult = result
             } catch {
                 isCompressing = false
+                compressionStartedAt = nil
+                CompressionWakeLock.release("single-compression-\(video.id)")
                 compressionProgress = nil
                 compressionErrorMessage = error.localizedDescription
             }
@@ -4703,6 +4732,8 @@ private struct SingleVideoCompressionConfirmSheet: View {
     let savingsMB: Int
     let isCompressing: Bool
     let progress: VideoCompressionProgress?
+    let estimatedTimeText: String
+    let timeRemainingText: String
     let onCancel: () -> Void
     let onConfirm: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -4721,6 +4752,7 @@ private struct SingleVideoCompressionConfirmSheet: View {
                     SafetyMetricView(title: "Compressed", value: compressedSizeMB.storageFormatted)
                     SafetyMetricView(title: "Savings", value: savingsMB.storageFormatted)
                     SafetyMetricView(title: "Target", value: compressedResolution)
+                    SafetyMetricView(title: "Est. Time", value: estimatedTimeText)
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
@@ -4742,6 +4774,11 @@ private struct SingleVideoCompressionConfirmSheet: View {
                 .premiumGlassControl(cornerRadius: 22)
 
                 SafetyMessageCard(
+                    title: "Estimated compression time",
+                    message: "Estimated time: \(estimatedTimeText). Please keep the app open until compression finishes."
+                )
+
+                SafetyMessageCard(
                     title: "Quality warning",
                     message: "Compression creates a smaller copy of this video. If you later delete the original, the original quality cannot be restored unless the original remains in Photos, Recently Deleted, iCloud, or another backup."
                 )
@@ -4753,11 +4790,12 @@ private struct SingleVideoCompressionConfirmSheet: View {
                         progress: progress ?? VideoCompressionProgress(stage: .preparingVideo, fraction: 0.0, isEstimated: false),
                         originalSizeMB: video.originalSizeMB,
                         estimatedCompressedSizeMB: compressedSizeMB,
-                        estimatedSavingsMB: savingsMB
+                        estimatedSavingsMB: savingsMB,
+                        timeRemainingText: timeRemainingText
                     )
                     SafetyMessageCard(
-                        title: "Keep the app open",
-                        message: "Compression cannot be canceled once started. Your original video will not be changed."
+                        title: "Keep this screen open",
+                        message: "Compression is running. Memory Cleaner AI will keep the screen awake until this finishes. Your original video will not be changed."
                     )
                 }
 
@@ -4879,6 +4917,8 @@ private struct BatchVideoCompressionProgressState: Hashable {
     let total: Int
     let level: VideoCompressionLevel
     let progress: VideoCompressionProgress
+    let startedAt: Date
+    let totalEstimatedSeconds: TimeInterval
 
     var overallFraction: Double {
         guard total > 0 else { return 0 }
@@ -4897,6 +4937,104 @@ private struct BatchVideoCompressionProgressState: Hashable {
 
     var estimatedSavingsMB: Int {
         max(0, video.originalSizeMB - estimatedCompressedSizeMB)
+    }
+
+    var estimatedTimeRemainingText: String {
+        VideoCompressionTimeEstimator.remainingText(startedAt: startedAt, progressFraction: overallFraction, fallbackTotalSeconds: totalEstimatedSeconds)
+    }
+}
+
+private enum VideoCompressionTimeEstimator {
+    static func estimatedSeconds(for videos: [VideoCleanupItem], level: VideoCompressionLevel) -> TimeInterval {
+        videos.reduce(0) { partialResult, video in
+            partialResult + estimatedSeconds(for: video, level: level)
+        }
+    }
+
+    static func estimatedSeconds(for video: VideoCleanupItem, level: VideoCompressionLevel) -> TimeInterval {
+        let durationComponent = max(20.0, video.durationSeconds) * 0.16
+        let sizeComponent = Double(max(20, video.originalSizeMB)) * 0.055
+        let resolutionMultiplier: Double
+        if video.resolutionLabel.localizedCaseInsensitiveContains("4K") {
+            resolutionMultiplier = 1.70
+        } else if video.resolutionLabel.localizedCaseInsensitiveContains("1080") {
+            resolutionMultiplier = 1.15
+        } else {
+            resolutionMultiplier = 0.92
+        }
+        let levelMultiplier: Double
+        switch level {
+        case .low:
+            levelMultiplier = 0.86
+        case .balanced:
+            levelMultiplier = 1.0
+        case .high:
+            levelMultiplier = 1.18
+        }
+        return max(35, (durationComponent + sizeComponent) * resolutionMultiplier * levelMultiplier)
+    }
+
+    static func estimateRangeText(for videos: [VideoCleanupItem], level: VideoCompressionLevel) -> String {
+        estimateRangeText(seconds: estimatedSeconds(for: videos, level: level), itemCount: videos.count)
+    }
+
+    static func estimateRangeText(for video: VideoCleanupItem, level: VideoCompressionLevel) -> String {
+        estimateRangeText(seconds: estimatedSeconds(for: video, level: level), itemCount: 1)
+    }
+
+    static func remainingText(startedAt: Date?, progressFraction: Double, fallbackTotalSeconds: TimeInterval) -> String {
+        guard let startedAt else { return "Estimating time remaining…" }
+        let progress = min(0.995, max(0, progressFraction))
+        guard progress >= 0.04 else { return "Estimating time remaining…" }
+        let elapsed = max(0.1, Date().timeIntervalSince(startedAt))
+        guard elapsed >= 2.0 else { return "Estimating time remaining…" }
+        let liveRemaining = elapsed * (1.0 - progress) / max(0.01, progress)
+        let fallbackRemaining = fallbackTotalSeconds * (1.0 - progress)
+        let blendedRemaining = progress < 0.18 ? max(liveRemaining, fallbackRemaining * 0.65) : liveRemaining
+        return "\(durationText(seconds: blendedRemaining, approximate: true)) remaining"
+    }
+
+    private static func estimateRangeText(seconds: TimeInterval, itemCount: Int) -> String {
+        let lower = max(30, seconds * 0.75)
+        let upper = max(lower + 20, seconds * 1.28)
+        let lowerMinutes = max(1, Int((lower / 60).rounded()))
+        let upperMinutes = max(lowerMinutes, Int((upper / 60).rounded()))
+        if upper < 75 { return "About 1 minute" }
+        if lowerMinutes == upperMinutes { return "About \(lowerMinutes) minute\(lowerMinutes == 1 ? "" : "s")" }
+        if itemCount > 1 { return "About \(lowerMinutes)–\(upperMinutes) minutes for \(itemCount) videos" }
+        return "About \(lowerMinutes)–\(upperMinutes) minutes"
+    }
+
+    private static func durationText(seconds: TimeInterval, approximate: Bool) -> String {
+        let totalSeconds = max(0, Int(seconds.rounded()))
+        if totalSeconds < 45 { return "Less than 1 minute" }
+        let hours = totalSeconds / 3600
+        let minutes = (totalSeconds % 3600) / 60
+        let remainingSeconds = totalSeconds % 60
+        let prefix = approximate ? "About " : ""
+        if hours > 0 {
+            if minutes == 0 { return "\(prefix)\(hours) hr" }
+            return "\(prefix)\(hours) hr \(minutes) min"
+        }
+        if minutes <= 1 && remainingSeconds > 0 {
+            return "\(prefix)1 minute \(remainingSeconds) seconds"
+        }
+        return "\(prefix)\(max(1, minutes)) minutes"
+    }
+}
+
+@MainActor
+private enum CompressionWakeLock {
+    private static var activeReasons: Set<String> = []
+
+    static func acquire(_ reason: String) {
+        activeReasons.insert(reason)
+        UIApplication.shared.isIdleTimerDisabled = true
+    }
+
+    static func release(_ reason: String) {
+        activeReasons.remove(reason)
+        UIApplication.shared.isIdleTimerDisabled = !activeReasons.isEmpty
     }
 }
 
@@ -5050,7 +5188,13 @@ private struct VideoCompressionPreviewSheet: View {
                     SafetyMetricView(title: "Original", value: originalSizeMB.storageFormatted)
                     SafetyMetricView(title: "Compressed", value: compressedSizeMB.storageFormatted)
                     SafetyMetricView(title: "Savings", value: savingsMB.storageFormatted)
+                    SafetyMetricView(title: "Est. Time", value: estimatedTimeText)
                 }
+
+                SafetyMessageCard(
+                    title: "Estimated compression time",
+                    message: "Estimated time: \(estimatedTimeText). Please keep the app open until compression finishes."
+                )
 
                 LazyVStack(spacing: 10) {
                     ForEach(videos.prefix(6)) { video in
@@ -5076,8 +5220,8 @@ private struct VideoCompressionPreviewSheet: View {
                 if let progressState, isCompressing {
                     BatchCompressionProgressPanel(state: progressState)
                     SafetyMessageCard(
-                        title: "Keep the app open",
-                        message: "Compression cannot be canceled once started. Originals are never deleted until compressed copies are saved and you explicitly choose what happens next."
+                        title: "Keep this screen open",
+                        message: "Compression is running. Memory Cleaner AI will keep the screen awake until this finishes. Originals are never deleted until compressed copies are saved and you explicitly choose what happens next."
                     )
                 }
 
@@ -5124,6 +5268,7 @@ private struct VideoCompressionPreviewSheet: View {
     private var originalSizeMB: Int { videos.reduce(0) { $0 + $1.originalSizeMB } }
     private var compressedSizeMB: Int { videos.reduce(0) { $0 + compressedSizeProvider($1) } }
     private var savingsMB: Int { max(0, originalSizeMB - compressedSizeMB) }
+    private var estimatedTimeText: String { VideoCompressionTimeEstimator.estimateRangeText(for: videos, level: compressionLevel) }
 
     private func compressedResolution(for video: VideoCleanupItem) -> String {
         VideoCompressionService.compressedResolution(for: video, level: compressionLevel)
@@ -5137,6 +5282,7 @@ private struct CompressionProgressPanel: View {
     let originalSizeMB: Int
     let estimatedCompressedSizeMB: Int
     let estimatedSavingsMB: Int
+    let timeRemainingText: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -5186,6 +5332,11 @@ private struct CompressionProgressPanel: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(AppPalette.mutedText)
                     .lineSpacing(2)
+
+                Text("Estimated time remaining: \(timeRemainingText)")
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+                    .contentTransition(.numericText())
             }
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
@@ -5263,6 +5414,11 @@ private struct BatchCompressionProgressPanel: View {
                 }
                 PremiumProgressBar(fraction: state.overallFraction)
             }
+
+            Text("Estimated time remaining: \(state.estimatedTimeRemainingText)")
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+                .contentTransition(.numericText())
 
             VStack(alignment: .leading, spacing: 7) {
                 Text("Current")
