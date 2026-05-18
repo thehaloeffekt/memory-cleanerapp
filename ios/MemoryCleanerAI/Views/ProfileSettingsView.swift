@@ -4,12 +4,14 @@ struct ProfileSettingsView: View {
     let viewModel: CleanerViewModel
 
     @State private var expandedSectionID: String? = "privacy"
+    @State private var isShowingFAQ: Bool = false
 
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 18) {
                 profileHero
                 appStoreReadinessCard
+                helpFAQSection
                 legalSection
                 supportSection
                 dataControlsSection
@@ -22,6 +24,9 @@ struct ProfileSettingsView: View {
         .animation(.snappy(duration: 0.24), value: expandedSectionID)
         .animation(.snappy(duration: 0.24), value: viewModel.access)
         .animation(.snappy(duration: 0.24), value: viewModel.phase)
+        .fullScreenCover(isPresented: $isShowingFAQ) {
+            FAQView()
+        }
     }
 
     private var profileHero: some View {
@@ -78,6 +83,61 @@ struct ProfileSettingsView: View {
             infoRow(title: "Version", value: appVersionText, systemImage: "number.circle.fill")
             infoRow(title: "Purpose", value: "Helps identify photo cleanup opportunities and review space-saving suggestions.", systemImage: "photo.on.rectangle.angled")
             infoRow(title: "Account requirement", value: "None. The app can be used without registration or login.", systemImage: "person.fill.checkmark")
+        }
+        .padding(18)
+        .memoryCard(cornerRadius: 30)
+    }
+
+    private var helpFAQSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "questionmark.bubble.fill")
+                    .font(.title3.weight(.black))
+                    .foregroundStyle(AppPalette.ink)
+                    .frame(width: 44, height: 44)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 16, style: .continuous))
+                    .shadow(color: AppPalette.acid.opacity(0.20), radius: 12, y: 6)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Help & FAQ")
+                        .font(.system(.title3, weight: .black).width(.compressed))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Text("Quick answers about scanning, deleting, compression, permissions, duplicate contacts, and safety.")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AppPalette.mutedText)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 0)
+            }
+
+            Button {
+                isShowingFAQ = true
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Open FAQ")
+                            .font(.headline.weight(.black))
+                            .foregroundStyle(AppPalette.primaryText)
+                        Text("Search common questions and expand answers in one place.")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(AppPalette.mutedText)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(AppPalette.ink)
+                        .frame(width: 34, height: 34)
+                        .background(AppPalette.actionGradient, in: .circle)
+                        .shadow(color: AppPalette.acid.opacity(0.20), radius: 10, y: 5)
+                }
+                .padding(14)
+                .premiumGlassControl(cornerRadius: 24)
+            }
+            .buttonStyle(PremiumPressButtonStyle())
         }
         .padding(18)
         .memoryCard(cornerRadius: 30)
