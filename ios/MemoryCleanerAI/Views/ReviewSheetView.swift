@@ -19,6 +19,7 @@ struct ReviewSheetView: View {
     @State private var isPhotoGridPreparing: Bool = true
     @State private var isShowingVideoCompressionPreview: Bool = false
     @State private var isCompressingBatchVideos: Bool = false
+    @State private var batchCompressionProgress: BatchVideoCompressionProgressState?
     @State private var compressionErrorMessage: String?
     @State private var isShowingSortSheet: Bool = false
     @State private var isShowingRecentlyDeletedGuide: Bool = false
@@ -144,6 +145,7 @@ struct ReviewSheetView: View {
                 compressionLevel: compressionLevel,
                 compressedSizeProvider: compressedSizeMB(for:),
                 isCompressing: isCompressingBatchVideos,
+                progressState: batchCompressionProgress,
                 onKeepBoth: {
                     completeVideoCompression(moveOriginalToRecentlyDeleted: false)
                 },
@@ -2126,15 +2128,43 @@ struct ReviewSheetView: View {
 
     private func completeVideoCompression(moveOriginalToRecentlyDeleted: Bool) {
         let videos = selectedVideos
+        let level = compressionLevel
         guard !videos.isEmpty, !isCompressingBatchVideos else { return }
         isCompressingBatchVideos = true
         compressionErrorMessage = nil
+        batchCompressionProgress = BatchVideoCompressionProgressState(
+            video: videos[0],
+            index: 1,
+            total: videos.count,
+            level: level,
+            progress: VideoCompressionProgress(stage: .preparingVideo, fraction: 0.0, isEstimated: false)
+        )
 
         Task {
             do {
                 var results: [SavedCompressedVideoResult] = []
-                for video in videos {
-                    let result = try await VideoCompressionService.compressAndSave(video: video, level: compressionLevel)
+                for (offset, video) in videos.enumerated() {
+                    let currentIndex = offset + 1
+                    await MainActor.run {
+                        batchCompressionProgress = BatchVideoCompressionProgressState(
+                            video: video,
+                            index: currentIndex,
+                            total: videos.count,
+                            level: level,
+                            progress: VideoCompressionProgress(stage: .preparingVideo, fraction: 0.0, isEstimated: false)
+                        )
+                    }
+                    let result = try await VideoCompressionService.compressAndSave(video: video, level: level) { progress in
+                        await MainActor.run {
+                            batchCompressionProgress = BatchVideoCompressionProgressState(
+                                video: video,
+                                index: currentIndex,
+                                total: videos.count,
+                                level: level,
+                                progress: progress
+                            )
+                        }
+                    }
                     if moveOriginalToRecentlyDeleted {
                         try await VideoCompressionService.moveOriginalToRecentlyDeleted(video: video)
                     }
@@ -2143,6 +2173,7 @@ struct ReviewSheetView: View {
 
                 viewModel.recordCompressedVideos(results, moveOriginalToRecentlyDeleted: moveOriginalToRecentlyDeleted)
                 isCompressingBatchVideos = false
+                batchCompressionProgress = nil
                 isShowingVideoCompressionPreview = false
                 cleanupCompletionNotice = MediaCleanupCompletionNotice(
                     title: "Compression Complete",
@@ -2154,6 +2185,7 @@ struct ReviewSheetView: View {
                 )
             } catch {
                 isCompressingBatchVideos = false
+                batchCompressionProgress = nil
                 compressionErrorMessage = error.localizedDescription
             }
         }
@@ -4225,6 +4257,7 @@ private struct VideoDetailsView: View {
     @State private var rawCoordinatesText: String?
     @State private var isShowingCompressionConfirm: Bool = false
     @State private var isCompressing: Bool = false
+    @State private var compressionProgress: VideoCompressionProgress?
     @State private var compressionErrorMessage: String?
     @State private var compressionResult: SavedCompressedVideoResult?
     @State private var isShowingMoveOriginalWarning: Bool = false
@@ -4287,6 +4320,7 @@ private struct VideoDetailsView: View {
                 compressedResolution: compressedResolution,
                 savingsMB: savingsMB,
                 isCompressing: isCompressing,
+                progress: compressionProgress,
                 onCancel: { isShowingCompressionConfirm = false },
                 onConfirm: { compressSingleVideo() }
             )
@@ -4569,17 +4603,25 @@ private struct VideoDetailsView: View {
 
     private func compressSingleVideo() {
         guard !isCompressing else { return }
+        let level = compressionLevel
         isCompressing = true
+        compressionProgress = VideoCompressionProgress(stage: .preparingVideo, fraction: 0.0, isEstimated: false)
         compressionErrorMessage = nil
         Task {
             do {
-                let result = try await VideoCompressionService.compressAndSave(video: video, level: compressionLevel)
+                let result = try await VideoCompressionService.compressAndSave(video: video, level: level) { progress in
+                    await MainActor.run {
+                        compressionProgress = progress
+                    }
+                }
                 onCompressionSaved(result, false)
                 isCompressing = false
+                compressionProgress = nil
                 isShowingCompressionConfirm = false
                 compressionResult = result
             } catch {
                 isCompressing = false
+                compressionProgress = nil
                 compressionErrorMessage = error.localizedDescription
             }
         }
@@ -4660,6 +4702,7 @@ private struct SingleVideoCompressionConfirmSheet: View {
     let compressedResolution: String
     let savingsMB: Int
     let isCompressing: Bool
+    let progress: VideoCompressionProgress?
     let onCancel: () -> Void
     let onConfirm: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -4703,10 +4746,25 @@ private struct SingleVideoCompressionConfirmSheet: View {
                     message: "Compression creates a smaller copy of this video. If you later delete the original, the original quality cannot be restored unless the original remains in Photos, Recently Deleted, iCloud, or another backup."
                 )
 
+                if isCompressing {
+                    CompressionProgressPanel(
+                        title: "Compressing This Video",
+                        video: video,
+                        progress: progress ?? VideoCompressionProgress(stage: .preparingVideo, fraction: 0.0, isEstimated: false),
+                        originalSizeMB: video.originalSizeMB,
+                        estimatedCompressedSizeMB: compressedSizeMB,
+                        estimatedSavingsMB: savingsMB
+                    )
+                    SafetyMessageCard(
+                        title: "Keep the app open",
+                        message: "Compression cannot be canceled once started. Your original video will not be changed."
+                    )
+                }
+
                 Button {
                     onConfirm()
                 } label: {
-                    Label(isCompressing ? "Compressing & Saving…" : "Compress This Video", systemImage: isCompressing ? "hourglass" : "arrow.down.forward.video.fill")
+                    Label(isCompressing ? progressButtonTitle : "Compress This Video", systemImage: isCompressing ? "hourglass" : "arrow.down.forward.video.fill")
                         .font(.headline.weight(.black))
                         .frame(maxWidth: .infinity)
                         .frame(height: 56)
@@ -4730,6 +4788,10 @@ private struct SingleVideoCompressionConfirmSheet: View {
                 .disabled(isCompressing)
             }
         }
+    }
+
+    private var progressButtonTitle: String {
+        progress?.stage.title ?? "Preparing video..."
     }
 }
 
@@ -4809,6 +4871,33 @@ nonisolated private enum MediaCleanupCompletionKind: String, Hashable, Sendable 
     case photoDeletion
     case videoDeletion
     case videoCompression
+}
+
+private struct BatchVideoCompressionProgressState: Hashable {
+    let video: VideoCleanupItem
+    let index: Int
+    let total: Int
+    let level: VideoCompressionLevel
+    let progress: VideoCompressionProgress
+
+    var overallFraction: Double {
+        guard total > 0 else { return 0 }
+        let completed = Double(max(0, index - 1)) / Double(total)
+        let current = progress.clampedFraction / Double(total)
+        return min(1.0, max(0.0, completed + current))
+    }
+
+    var overallPercentText: String {
+        overallFraction.formatted(.percent.precision(.fractionLength(0)))
+    }
+
+    var estimatedCompressedSizeMB: Int {
+        VideoCompressionService.estimatedCompressedSizeMB(for: video, level: level)
+    }
+
+    var estimatedSavingsMB: Int {
+        max(0, video.originalSizeMB - estimatedCompressedSizeMB)
+    }
 }
 
 nonisolated private struct MediaDeletionRequest: Identifiable, Hashable, Sendable {
@@ -4946,6 +5035,7 @@ private struct VideoCompressionPreviewSheet: View {
     let compressionLevel: VideoCompressionLevel
     let compressedSizeProvider: (VideoCleanupItem) -> Int
     let isCompressing: Bool
+    let progressState: BatchVideoCompressionProgressState?
     let onKeepBoth: () -> Void
     let onReplaceOriginal: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -4983,10 +5073,18 @@ private struct VideoCompressionPreviewSheet: View {
 
                 SafetyMessageCard(title: "Quality warning", message: "If you delete the original high-quality video, the compressed version cannot be restored back to true original quality unless the original remains in Photos, Recently Deleted, iCloud, or another backup.")
 
+                if let progressState, isCompressing {
+                    BatchCompressionProgressPanel(state: progressState)
+                    SafetyMessageCard(
+                        title: "Keep the app open",
+                        message: "Compression cannot be canceled once started. Originals are never deleted until compressed copies are saved and you explicitly choose what happens next."
+                    )
+                }
+
                 Button {
                     onKeepBoth()
                 } label: {
-                    Label(isCompressing ? "Compressing & Saving…" : "Keep Original and Compressed Copy", systemImage: isCompressing ? "hourglass" : "checkmark.shield.fill")
+                    Label(isCompressing ? (progressState?.progress.stage.title ?? "Preparing video...") : "Keep Original and Compressed Copy", systemImage: isCompressing ? "hourglass" : "checkmark.shield.fill")
                         .font(.headline.weight(.black))
                         .frame(maxWidth: .infinity)
                         .frame(height: 56)
@@ -5000,7 +5098,7 @@ private struct VideoCompressionPreviewSheet: View {
                 Button {
                     onReplaceOriginal()
                 } label: {
-                    Label(isCompressing ? "Compressing & Saving…" : "Replace Original With Compressed Copy", systemImage: isCompressing ? "hourglass" : "arrow.triangle.2.circlepath")
+                    Label(isCompressing ? (progressState?.progress.stage.title ?? "Preparing video...") : "Replace Original With Compressed Copy", systemImage: isCompressing ? "hourglass" : "arrow.triangle.2.circlepath")
                         .font(.headline.weight(.black))
                         .frame(maxWidth: .infinity)
                         .frame(height: 54)
@@ -5029,6 +5127,200 @@ private struct VideoCompressionPreviewSheet: View {
 
     private func compressedResolution(for video: VideoCleanupItem) -> String {
         VideoCompressionService.compressedResolution(for: video, level: compressionLevel)
+    }
+}
+
+private struct CompressionProgressPanel: View {
+    let title: String
+    let video: VideoCleanupItem
+    let progress: VideoCompressionProgress
+    let originalSizeMB: Int
+    let estimatedCompressedSizeMB: Int
+    let estimatedSavingsMB: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "arrow.down.forward.video.fill")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.ink)
+                    .frame(width: 44, height: 44)
+                    .background(AppPalette.actionGradient, in: .circle)
+                    .shadow(color: AppPalette.acid.opacity(0.28), radius: 12, y: 7)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(title)
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Text(video.displayTitle)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppPalette.mutedText)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                Text(progress.percentText)
+                    .font(.system(.title3, weight: .black).width(.condensed))
+                    .foregroundStyle(AppPalette.acid)
+                    .contentTransition(.numericText())
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(progress.stage.title)
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Spacer()
+                    Text(progress.isEstimated ? "Estimated" : "Live")
+                        .font(.caption2.weight(.black))
+                        .foregroundStyle(AppPalette.ink)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(AppPalette.actionGradient, in: .capsule)
+                }
+
+                PremiumProgressBar(fraction: progress.clampedFraction)
+
+                Text(progress.stage.detail)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineSpacing(2)
+            }
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
+                SafetyMetricView(title: "Original", value: originalSizeMB.storageFormatted)
+                SafetyMetricView(title: "Estimated", value: estimatedCompressedSizeMB.storageFormatted)
+                SafetyMetricView(title: "Savings", value: estimatedSavingsMB.storageFormatted)
+            }
+        }
+        .padding(16)
+        .background(alignment: .topTrailing) {
+            Circle()
+                .fill(AppPalette.acid.opacity(0.18))
+                .frame(width: 150, height: 150)
+                .blur(radius: 30)
+                .offset(x: 62, y: -64)
+        }
+        .memoryCard(cornerRadius: 28)
+        .animation(.smooth(duration: 0.22), value: progress.clampedFraction)
+    }
+}
+
+private struct BatchCompressionProgressPanel: View {
+    let state: BatchVideoCompressionProgressState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "video.badge.checkmark")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.ink)
+                    .frame(width: 44, height: 44)
+                    .background(AppPalette.actionGradient, in: .circle)
+                    .shadow(color: AppPalette.acid.opacity(0.28), radius: 12, y: 7)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Compressing Videos")
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Text("Video \(state.index) of \(state.total)")
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(AppPalette.acid)
+                }
+
+                Spacer(minLength: 8)
+
+                Text(state.overallPercentText)
+                    .font(.system(.title3, weight: .black).width(.condensed))
+                    .foregroundStyle(AppPalette.acid)
+                    .contentTransition(.numericText())
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Current video: \(state.progress.percentText)")
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Spacer()
+                    Text(state.progress.stage.title)
+                        .font(.caption2.weight(.black))
+                        .foregroundStyle(AppPalette.mutedText)
+                        .lineLimit(1)
+                }
+                PremiumProgressBar(fraction: state.progress.clampedFraction)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Overall progress")
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Spacer()
+                    Text(state.overallPercentText)
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(AppPalette.acid)
+                }
+                PremiumProgressBar(fraction: state.overallFraction)
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                Text("Current")
+                    .font(.caption2.weight(.black))
+                    .foregroundStyle(AppPalette.secondaryText)
+                Text(state.video.displayTitle)
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                    .lineLimit(1)
+                Text("Original: \(state.video.originalSizeMB.storageFormatted) • Estimated compressed: \(state.estimatedCompressedSizeMB.storageFormatted) • Saves \(state.estimatedSavingsMB.storageFormatted)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(13)
+            .premiumGlassControl(cornerRadius: 20)
+
+            if state.progress.isEstimated {
+                Text("Compression is still running. Save/verify progress is estimated while Photos finishes writing the compressed copy.")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(AppPalette.secondaryText)
+                    .lineSpacing(2)
+            }
+        }
+        .padding(16)
+        .background(alignment: .topTrailing) {
+            Circle()
+                .fill(AppPalette.acid.opacity(0.18))
+                .frame(width: 150, height: 150)
+                .blur(radius: 30)
+                .offset(x: 62, y: -64)
+        }
+        .memoryCard(cornerRadius: 28)
+        .animation(.smooth(duration: 0.22), value: state.progress.clampedFraction)
+        .animation(.smooth(duration: 0.22), value: state.overallFraction)
+    }
+}
+
+private struct PremiumProgressBar: View {
+    let fraction: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = max(0, proxy.size.width * min(1.0, max(0.0, fraction)))
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(AppPalette.background.opacity(0.82))
+                    .overlay { Capsule().stroke(AppPalette.border.opacity(0.58), lineWidth: 1) }
+                Capsule()
+                    .fill(AppPalette.actionGradient)
+                    .frame(width: width)
+                    .shadow(color: AppPalette.acid.opacity(0.36), radius: 10, y: 4)
+            }
+        }
+        .frame(height: 12)
+        .accessibilityLabel("Compression progress")
+        .accessibilityValue(fraction.formatted(.percent.precision(.fractionLength(0))))
     }
 }
 

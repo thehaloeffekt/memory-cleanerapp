@@ -1,6 +1,58 @@
-import AVFoundation
+@preconcurrency import AVFoundation
 import Foundation
 import Photos
+
+nonisolated enum VideoCompressionStage: String, Hashable, Sendable {
+    case preparingVideo
+    case compressingVideo
+    case savingToPhotos
+    case verifyingSavedVideo
+    case complete
+
+    var title: String {
+        switch self {
+        case .preparingVideo:
+            return "Preparing video..."
+        case .compressingVideo:
+            return "Compressing video..."
+        case .savingToPhotos:
+            return "Saving compressed video to Photos..."
+        case .verifyingSavedVideo:
+            return "Verifying saved video..."
+        case .complete:
+            return "Compression complete"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .preparingVideo:
+            return "Loading the original video and checking the selected quality."
+        case .compressingVideo:
+            return "Optimizing video quality and reducing file size."
+        case .savingToPhotos:
+            return "The compressed copy is being written to your Photos library."
+        case .verifyingSavedVideo:
+            return "Confirming the compressed video is available in Photos."
+        case .complete:
+            return "Compressed video saved to Photos."
+        }
+    }
+}
+
+nonisolated struct VideoCompressionProgress: Hashable, Sendable {
+    let stage: VideoCompressionStage
+    let fraction: Double
+    let isEstimated: Bool
+
+    var clampedFraction: Double {
+        min(1.0, max(0.0, fraction))
+    }
+
+    var percentText: String {
+        clampedFraction.formatted(.percent.precision(.fractionLength(0)))
+    }
+}
 
 nonisolated struct SavedCompressedVideoResult: Identifiable, Hashable, Sendable {
     let id: String
@@ -66,16 +118,26 @@ nonisolated enum VideoCompressionService {
         return max(1, Int((Double(video.originalSizeMB) * level.ratio * resolutionBoost).rounded()))
     }
 
-    static func compressAndSave(video: VideoCleanupItem, level: VideoCompressionLevel) async throws -> SavedCompressedVideoResult {
+    static func compressAndSave(
+        video: VideoCleanupItem,
+        level: VideoCompressionLevel,
+        progressHandler: (@Sendable (VideoCompressionProgress) async -> Void)? = nil
+    ) async throws -> SavedCompressedVideoResult {
+        await emit(VideoCompressionProgress(stage: .preparingVideo, fraction: 0.0, isEstimated: false), to: progressHandler)
         try await ensurePhotoWriteAccess()
         guard let asset = fetchVideoAsset(identifier: video.assetIdentifier) else { throw VideoCompressionFailure.assetNotFound }
+        await emit(VideoCompressionProgress(stage: .preparingVideo, fraction: 0.05, isEstimated: false), to: progressHandler)
         let avAsset = try await requestAVAsset(for: asset)
         let preset = try bestPreset(for: avAsset, video: video, level: level)
         let outputURL = temporaryOutputURL(for: video)
         try removeFileIfNeeded(at: outputURL)
-        try await export(asset: avAsset, preset: preset, outputURL: outputURL)
+        try await export(asset: avAsset, preset: preset, outputURL: outputURL, progressHandler: progressHandler)
         let compressedSize = fileSizeMB(at: outputURL) ?? estimatedCompressedSizeMB(for: video, level: level)
+        await emit(VideoCompressionProgress(stage: .savingToPhotos, fraction: 0.91, isEstimated: true), to: progressHandler)
         let compressedAssetIdentifier = try await saveVideoToPhotos(outputURL: outputURL)
+        await emit(VideoCompressionProgress(stage: .verifyingSavedVideo, fraction: 0.97, isEstimated: true), to: progressHandler)
+        try await verifySavedAsset(localIdentifier: compressedAssetIdentifier)
+        await emit(VideoCompressionProgress(stage: .complete, fraction: 1.0, isEstimated: false), to: progressHandler)
         try? FileManager.default.removeItem(at: outputURL)
 
         return SavedCompressedVideoResult(
@@ -175,24 +237,60 @@ nonisolated enum VideoCompressionService {
         try FileManager.default.removeItem(at: url)
     }
 
-    private static func export(asset: AVAsset, preset: String, outputURL: URL) async throws {
+    private static func export(
+        asset: AVAsset,
+        preset: String,
+        outputURL: URL,
+        progressHandler: (@Sendable (VideoCompressionProgress) async -> Void)?
+    ) async throws {
         guard let session = AVAssetExportSession(asset: asset, presetName: preset) else { throw VideoCompressionFailure.exportPresetUnavailable }
         session.outputURL = outputURL
         session.outputFileType = .mp4
         session.shouldOptimizeForNetworkUse = true
 
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            session.exportAsynchronously {
-                switch session.status {
-                case .completed:
-                    continuation.resume()
-                case .failed, .cancelled:
-                    continuation.resume(throwing: session.error ?? VideoCompressionFailure.exportFailed)
-                default:
-                    continuation.resume(throwing: VideoCompressionFailure.exportFailed)
-                }
+        await emit(VideoCompressionProgress(stage: .compressingVideo, fraction: 0.08, isEstimated: false), to: progressHandler)
+        let progressTask = Task {
+            while !Task.isCancelled {
+                let exportProgress = Double(session.progress)
+                await emit(
+                    VideoCompressionProgress(
+                        stage: .compressingVideo,
+                        fraction: 0.08 + (0.80 * exportProgress),
+                        isEstimated: false
+                    ),
+                    to: progressHandler
+                )
+                if exportProgress >= 0.999 { break }
+                try? await Task.sleep(for: .milliseconds(180))
             }
         }
+
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                session.exportAsynchronously {
+                    switch session.status {
+                    case .completed:
+                        continuation.resume()
+                    case .failed, .cancelled:
+                        continuation.resume(throwing: session.error ?? VideoCompressionFailure.exportFailed)
+                    default:
+                        continuation.resume(throwing: VideoCompressionFailure.exportFailed)
+                    }
+                }
+            }
+            progressTask.cancel()
+            await emit(VideoCompressionProgress(stage: .compressingVideo, fraction: 0.90, isEstimated: false), to: progressHandler)
+        } catch {
+            progressTask.cancel()
+            throw error
+        }
+    }
+
+    private static func emit(
+        _ progress: VideoCompressionProgress,
+        to handler: (@Sendable (VideoCompressionProgress) async -> Void)?
+    ) async {
+        await handler?(progress)
     }
 
     private static func saveVideoToPhotos(outputURL: URL) async throws -> String? {
@@ -212,6 +310,15 @@ nonisolated enum VideoCompressionService {
             }
         }
         return localIdentifier
+    }
+
+    private static func verifySavedAsset(localIdentifier: String?) async throws {
+        guard let localIdentifier else { return }
+        if PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil).firstObject != nil { return }
+        try await Task.sleep(for: .milliseconds(300))
+        guard PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil).firstObject != nil else {
+            throw VideoCompressionFailure.saveToPhotosFailed
+        }
     }
 
     private static func fileSizeMB(at url: URL) -> Int? {
