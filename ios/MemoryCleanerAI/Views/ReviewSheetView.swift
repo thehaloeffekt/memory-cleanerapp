@@ -9,9 +9,12 @@ struct ReviewSheetView: View {
     @State private var selectedTileIDs: Set<String>
     @State private var selectedContactIDs: Set<String>
     @State private var selectedVideoIDs: Set<String>
-    @State private var previewTile: PhotoTile?
+    @State private var previewPhotoContext: PhotoPreviewContext?
     @State private var previewVideo: VideoCleanupItem?
     @State private var activeContactMergePreview: ContactMergePreview?
+    @State private var photoKeeperOverrides: [String: String] = [:]
+    @State private var noKeeperPhotoGroupIDs: Set<String> = []
+    @State private var userKeptPhotoIDs: Set<String> = []
     @State private var activeBulkContactMergePreview: ContactBulkMergePreview?
     @State private var isPhotoGridPreparing: Bool = true
     @State private var isShowingVideoCompressionPreview: Bool = false
@@ -149,12 +152,15 @@ struct ReviewSheetView: View {
                 .presentationDetents([.medium, .large])
                 .presentationContentInteraction(.scrolls)
             }
-            .sheet(item: $previewTile) { tile in
+            .sheet(item: $previewPhotoContext) { context in
                 PhotoPreviewSheetView(
-                    tile: tile,
+                    context: context,
                     sectionLabel: navigationTitle,
-                    isSelected: selectedTileIDs.contains(tile.id),
-                    onToggleSelection: { toggle(tile) }
+                    isSelected: selectedTileIDs.contains(context.tile.id),
+                    onKeepPhoto: { keepPhoto(context) },
+                    onSelectForDeletion: { selectPhotoForDeletion(from: context) },
+                    onMakeBestResult: { makeBestResult(from: context) },
+                    onRequestDeleteBestResult: { requestBestResultDeletion(from: context) }
                 )
                 .presentationDetents([.large])
                 .presentationContentInteraction(.scrolls)
@@ -386,7 +392,7 @@ struct ReviewSheetView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
                 metric(photoGroupMetricTitle, value: "\(cluster.photoGroups.count)")
                 metric(photoReviewedMetricTitle, value: "\(reviewedPhotoCount.compactCountFormatted)")
-                metric("Recommended for Deletion", value: "\(selectedTileIDs.count.compactCountFormatted)")
+                metric("Selected for Deletion", value: "\(selectedTileIDs.count.compactCountFormatted)")
                 metric(photoKeepMetricTitle, value: "\(recommendedKeepCount.compactCountFormatted)")
             }
         }
@@ -433,8 +439,15 @@ struct ReviewSheetView: View {
             ForEach(Array(sortedPhotoGroups.enumerated()), id: \.element.id) { index, group in
                 SimilarPhotoGroupView(
                     group: group,
+                    effectiveKeeperID: effectiveKeeperID(for: group),
                     selectedTileIDs: $selectedTileIDs,
-                    previewTile: $previewTile
+                    userKeptTileIDs: userKeptTileIDs,
+                    onPreview: { tile in
+                        previewPhotoContext = photoPreviewContext(for: tile, in: group)
+                    },
+                    onToggleSelection: { tile in
+                        toggle(tile, in: group)
+                    }
                 )
                 .contentReveal(delay: min(0.16, Double(index) * 0.018))
             }
@@ -446,8 +459,10 @@ struct ReviewSheetView: View {
             ForEach(displayTiles) { tile in
                 PhotoReviewTileView(
                     tile: tile,
+                    isBestResult: tile.isKeeper && !selectedTileIDs.contains(tile.id),
+                    isUserKept: userKeptTileIDs.contains(tile.id) && !selectedTileIDs.contains(tile.id),
                     isSelected: selectedTileIDs.contains(tile.id),
-                    onPreview: { previewTile = tile },
+                    onPreview: { previewPhotoContext = photoPreviewContext(for: tile, in: nil) },
                     onToggleSelection: { toggle(tile) }
                 )
             }
@@ -539,7 +554,7 @@ struct ReviewSheetView: View {
     private var actionBar: some View {
         VStack(spacing: 10) {
             HStack {
-                Text("\(selectedTileIDs.count.compactCountFormatted) selected")
+                Text("\(selectedTileIDs.count.compactCountFormatted) selected for deletion")
                     .font(.caption.weight(.black))
                     .foregroundStyle(AppPalette.primaryText)
                 Spacer()
@@ -1296,7 +1311,33 @@ struct ReviewSheetView: View {
     }
 
     private var recommendedDeletionIDs: Set<String> {
-        Set(displayTiles.filter { !$0.isKeeper && !$0.isFavorite }.map(\.id))
+        var ids = Set<String>()
+        if cluster.photoGroups.isEmpty {
+            ids.formUnion(displayTiles.filter { !$0.isKeeper && !$0.isFavorite }.map(\.id))
+        } else {
+            for group in cluster.photoGroups {
+                let keepID = effectiveKeeperID(for: group)
+                ids.formUnion(group.tiles.filter { tile in
+                    tile.id != keepID && !tile.isFavorite && !userKeptPhotoIDs.contains(tile.id)
+                }.map(\.id))
+            }
+        }
+        return ids
+    }
+
+    private var userKeptTileIDs: Set<String> {
+        var kept = userKeptPhotoIDs
+        for group in cluster.photoGroups {
+            if let keepID = effectiveKeeperID(for: group) {
+                kept.insert(keepID)
+            }
+        }
+        if cluster.photoGroups.isEmpty {
+            kept.formUnion(displayTiles.filter { $0.isKeeper || $0.isFavorite }.map(\.id))
+        } else {
+            kept.formUnion(displayTiles.filter(\.isFavorite).map(\.id))
+        }
+        return kept
     }
 
     private var hasNoRealResults: Bool {
@@ -1843,10 +1884,100 @@ struct ReviewSheetView: View {
         withAnimation(.snappy(duration: 0.18)) {
             if selectedTileIDs.contains(tile.id) {
                 selectedTileIDs.remove(tile.id)
+                userKeptPhotoIDs.insert(tile.id)
             } else {
+                userKeptPhotoIDs.remove(tile.id)
                 selectedTileIDs.insert(tile.id)
             }
         }
+    }
+
+    private func toggle(_ tile: PhotoTile, in group: CleanerPhotoGroup?) {
+        guard !tile.isFavorite else { return }
+        if let group, effectiveKeeperID(for: group) == tile.id { return }
+        withAnimation(.snappy(duration: 0.18)) {
+            if selectedTileIDs.contains(tile.id) {
+                selectedTileIDs.remove(tile.id)
+                userKeptPhotoIDs.insert(tile.id)
+            } else {
+                userKeptPhotoIDs.remove(tile.id)
+                selectedTileIDs.insert(tile.id)
+            }
+        }
+    }
+
+    private func effectiveKeeperID(for group: CleanerPhotoGroup) -> String? {
+        if noKeeperPhotoGroupIDs.contains(group.id) { return nil }
+        if let overrideID = photoKeeperOverrides[group.id], group.tiles.contains(where: { $0.id == overrideID }) {
+            return overrideID
+        }
+        if group.tiles.contains(where: { $0.id == group.recommendedKeeperID }) {
+            return group.recommendedKeeperID
+        }
+        return group.tiles.first(where: { $0.isKeeper })?.id
+    }
+
+    private func photoPreviewContext(for tile: PhotoTile, in group: CleanerPhotoGroup?) -> PhotoPreviewContext {
+        let currentKeeperID: String?
+        let groupTileIDs: [String]
+        let wouldDeleteEveryPhoto: Bool
+
+        if let group {
+            currentKeeperID = effectiveKeeperID(for: group)
+            groupTileIDs = group.tiles.map(\.id)
+            wouldDeleteEveryPhoto = selectedTileIDs.union([tile.id]).isSuperset(of: Set(groupTileIDs))
+        } else {
+            currentKeeperID = nil
+            groupTileIDs = [tile.id]
+            wouldDeleteEveryPhoto = false
+        }
+
+        return PhotoPreviewContext(
+            tile: tile,
+            groupID: group?.id,
+            groupTitle: group?.title,
+            groupTileIDs: groupTileIDs,
+            isBestResult: currentKeeperID == tile.id || (group == nil && tile.isKeeper),
+            isUserKept: userKeptTileIDs.contains(tile.id),
+            canMakeBestResult: group != nil && currentKeeperID != tile.id && !tile.isFavorite,
+            wouldDeleteEveryPhotoIfBestDeleted: wouldDeleteEveryPhoto
+        )
+    }
+
+    private func keepPhoto(_ context: PhotoPreviewContext) {
+        withAnimation(.snappy(duration: 0.18)) {
+            selectedTileIDs.remove(context.tile.id)
+            userKeptPhotoIDs.insert(context.tile.id)
+        }
+    }
+
+    private func selectPhotoForDeletion(from context: PhotoPreviewContext) {
+        guard !context.tile.isFavorite else { return }
+        withAnimation(.snappy(duration: 0.18)) {
+            if context.isBestResult, let groupID = context.groupID {
+                noKeeperPhotoGroupIDs.insert(groupID)
+                photoKeeperOverrides[groupID] = nil
+            }
+            userKeptPhotoIDs.remove(context.tile.id)
+            selectedTileIDs.insert(context.tile.id)
+        }
+    }
+
+    private func makeBestResult(from context: PhotoPreviewContext) {
+        guard let groupID = context.groupID, !context.tile.isFavorite else { return }
+        withAnimation(.snappy(duration: 0.22)) {
+            photoKeeperOverrides[groupID] = context.tile.id
+            noKeeperPhotoGroupIDs.remove(groupID)
+            selectedTileIDs.remove(context.tile.id)
+            userKeptPhotoIDs.insert(context.tile.id)
+            for tileID in context.groupTileIDs where tileID != context.tile.id {
+                userKeptPhotoIDs.remove(tileID)
+            }
+        }
+    }
+
+    private func requestBestResultDeletion(from context: PhotoPreviewContext) {
+        selectPhotoForDeletion(from: context)
     }
 
     private func completePhotoReviewSafely() {
@@ -2773,8 +2904,11 @@ private extension Double {
 
 private struct SimilarPhotoGroupView: View {
     let group: CleanerPhotoGroup
+    let effectiveKeeperID: String?
     @Binding var selectedTileIDs: Set<String>
-    @Binding var previewTile: PhotoTile?
+    let userKeptTileIDs: Set<String>
+    let onPreview: (PhotoTile) -> Void
+    let onToggleSelection: (PhotoTile) -> Void
 
     private let cardWidth: CGFloat = 286
 
@@ -2801,7 +2935,7 @@ private struct SimilarPhotoGroupView: View {
                         .overlay { Capsule().stroke(AppPalette.brightStroke.opacity(0.58), lineWidth: 1) }
                 }
 
-                Text("Best result recommended. Extras use only the corner checkmark for delete selection.")
+                Text("Yellow means Keep. Red Delete means selected for Recently Deleted. Tap a photo to preview, change the best result, or adjust cleanup.")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(AppPalette.secondaryText)
                     .lineSpacing(2)
@@ -2812,9 +2946,11 @@ private struct SimilarPhotoGroupView: View {
                     ForEach(group.tiles) { tile in
                         PhotoReviewTileView(
                             tile: tile,
+                            isBestResult: effectiveKeeperID == tile.id,
+                            isUserKept: userKeptTileIDs.contains(tile.id),
                             isSelected: selectedTileIDs.contains(tile.id),
-                            onPreview: { previewTile = tile },
-                            onToggleSelection: { toggle(tile) }
+                            onPreview: { onPreview(tile) },
+                            onToggleSelection: { onToggleSelection(tile) }
                         )
                         .frame(width: cardWidth)
                     }
@@ -2831,17 +2967,6 @@ private struct SimilarPhotoGroupView: View {
                 .stroke(AppPalette.border.opacity(0.56), lineWidth: 1)
         }
         .shadow(color: AppPalette.background.opacity(0.42), radius: 14, y: 8)
-    }
-
-    private func toggle(_ tile: PhotoTile) {
-        guard !tile.isKeeper, !tile.isFavorite else { return }
-        withAnimation(.snappy(duration: 0.18)) {
-            if selectedTileIDs.contains(tile.id) {
-                selectedTileIDs.remove(tile.id)
-            } else {
-                selectedTileIDs.insert(tile.id)
-            }
-        }
     }
 }
 
@@ -3144,8 +3269,37 @@ private struct VideoCleanupRowView: View {
     }
 }
 
+private enum PhotoReviewStatePillStyle {
+    case keep
+    case delete
+
+    var gradient: LinearGradient {
+        switch self {
+        case .keep:
+            return AppPalette.actionGradient
+        case .delete:
+            return LinearGradient(
+                colors: [AppPalette.danger, Color(red: 0.72, green: 0.05, blue: 0.03)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
+    }
+
+    var shadowColor: Color {
+        switch self {
+        case .keep:
+            return AppPalette.acid.opacity(0.30)
+        case .delete:
+            return AppPalette.danger.opacity(0.32)
+        }
+    }
+}
+
 private struct PhotoReviewTileView: View {
     let tile: PhotoTile
+    let isBestResult: Bool
+    let isUserKept: Bool
     let isSelected: Bool
     let onPreview: () -> Void
     let onToggleSelection: (() -> Void)?
@@ -3172,7 +3326,7 @@ private struct PhotoReviewTileView: View {
                 .buttonStyle(PremiumPressButtonStyle())
                 .accessibilityLabel(didFailThumbnail ? "Retry loading photo" : "Preview photo before cleanup")
 
-                if !tile.isKeeper {
+                if !isBestResult && !isUserKept {
                     Button {
                         onToggleSelection?()
                     } label: {
@@ -3181,7 +3335,7 @@ private struct PhotoReviewTileView: View {
                     .buttonStyle(PremiumPressButtonStyle())
                     .disabled(onToggleSelection == nil || tile.isFavorite || didFailThumbnail)
                     .padding(10)
-                    .accessibilityLabel(isSelected ? "Deselect photo for deletion" : "Select photo for deletion")
+                    .accessibilityLabel(isSelected ? "Deselect photo from deletion" : "Select photo for deletion")
                 }
             }
 
@@ -3220,39 +3374,62 @@ private struct PhotoReviewTileView: View {
             .clipShape(.rect(cornerRadius: 26, style: .continuous))
             .loadingShimmer(isActive: thumbnail == nil && !didFailThumbnail)
             .overlay(alignment: .topLeading) {
-                if tile.isKeeper {
-                    bestResultBadge
+                if isBestResult {
+                    statePill("Best Result", style: .keep)
+                        .padding(10)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if isBestResult || isUserKept {
+                    statePill("Keep", style: .keep)
                         .padding(10)
                 }
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .stroke(tile.isKeeper ? AppPalette.acid : (isSelected ? AppPalette.acid : AppPalette.border.opacity(0.62)), lineWidth: (isSelected || tile.isKeeper) ? 2 : 1)
+                    .stroke(cardStrokeColor, lineWidth: (isSelected || isBestResult || isUserKept) ? 2 : 1)
             }
-            .shadow(color: (isSelected || tile.isKeeper) ? AppPalette.acid.opacity(0.24) : AppPalette.background.opacity(0.48), radius: (isSelected || tile.isKeeper) ? 17 : 9, y: 8)
+            .shadow(color: cardShadowColor, radius: (isSelected || isBestResult || isUserKept) ? 17 : 9, y: 8)
             .contentShape(.rect(cornerRadius: 26, style: .continuous))
     }
 
-    private var bestResultBadge: some View {
-        Text("Best Result")
-            .font(.system(size: 10, weight: .black, design: .rounded))
-            .foregroundStyle(AppPalette.ink)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(AppPalette.actionGradient, in: .capsule)
-            .overlay { Capsule().stroke(AppPalette.primaryText.opacity(0.24), lineWidth: 1) }
-            .shadow(color: AppPalette.acid.opacity(0.30), radius: 9, y: 4)
+    private var selectionControl: some View {
+        Group {
+            if isSelected {
+                statePill("Delete", style: .delete)
+            } else {
+                Image(systemName: "circle")
+                    .font(.title3.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText.opacity(0.88))
+                    .frame(width: 42, height: 42)
+                    .background(AppPalette.background.opacity(0.62), in: .circle)
+                    .overlay { Circle().stroke(AppPalette.primaryText.opacity(0.22), lineWidth: 1) }
+                    .shadow(color: AppPalette.background.opacity(0.40), radius: 9, y: 5)
+            }
+        }
     }
 
-    private var selectionControl: some View {
-        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-            .font(.title2.weight(.black))
-            .foregroundStyle(isSelected ? AppPalette.acid : AppPalette.primaryText.opacity(0.88))
-            .symbolEffect(.pulse, value: isSelected)
-            .frame(width: 44, height: 44)
-            .background(AppPalette.background.opacity(0.62), in: .circle)
-            .overlay { Circle().stroke(isSelected ? AppPalette.acid.opacity(0.80) : AppPalette.primaryText.opacity(0.22), lineWidth: 1) }
-            .shadow(color: isSelected ? AppPalette.acid.opacity(0.50) : AppPalette.background.opacity(0.40), radius: 9, y: 5)
+    private func statePill(_ title: String, style: PhotoReviewStatePillStyle) -> some View {
+        Text(title)
+            .font(.system(size: 10, weight: .black, design: .rounded))
+            .foregroundStyle(style == .delete ? AppPalette.primaryText : AppPalette.ink)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(style.gradient, in: .capsule)
+            .overlay { Capsule().stroke(AppPalette.primaryText.opacity(style == .delete ? 0.18 : 0.24), lineWidth: 1) }
+            .shadow(color: style.shadowColor, radius: 9, y: 4)
+    }
+
+    private var cardStrokeColor: Color {
+        if isSelected { return AppPalette.danger.opacity(0.86) }
+        if isBestResult || isUserKept { return AppPalette.acid }
+        return AppPalette.border.opacity(0.62)
+    }
+
+    private var cardShadowColor: Color {
+        if isSelected { return AppPalette.danger.opacity(0.24) }
+        if isBestResult || isUserKept { return AppPalette.acid.opacity(0.24) }
+        return AppPalette.background.opacity(0.48)
     }
 
     private var metadataBlock: some View {
@@ -3302,7 +3479,7 @@ private struct PhotoReviewTileView: View {
         if tile.isEdited { badges.append("Edited") }
         if tile.isScreenshot { badges.append("Screenshot") }
         if tile.isLowerQuality { badges.append("Lower Quality") }
-        if let primaryBadge = tile.primaryBadge, !tile.isKeeper, !primaryBadge.localizedCaseInsensitiveContains("selected") {
+        if let primaryBadge = tile.primaryBadge, !isBestResult, !primaryBadge.localizedCaseInsensitiveContains("selected") {
             badges.append(primaryBadge)
         }
         return Array(NSOrderedSet(array: badges).compactMap { $0 as? String }.prefix(3))
@@ -3465,11 +3642,29 @@ private struct PhotoReviewTileView: View {
     }
 }
 
-private struct PhotoPreviewSheetView: View {
+private struct PhotoPreviewContext: Identifiable, Hashable {
     let tile: PhotoTile
+    let groupID: String?
+    let groupTitle: String?
+    let groupTileIDs: [String]
+    let isBestResult: Bool
+    let isUserKept: Bool
+    let canMakeBestResult: Bool
+    let wouldDeleteEveryPhotoIfBestDeleted: Bool
+
+    var id: String {
+        [groupID ?? "single", tile.id, isBestResult ? "best" : "review", isUserKept ? "keep" : "open"].joined(separator: ":")
+    }
+}
+
+private struct PhotoPreviewSheetView: View {
+    let context: PhotoPreviewContext
     let sectionLabel: String
     let isSelected: Bool
-    let onToggleSelection: () -> Void
+    let onKeepPhoto: () -> Void
+    let onSelectForDeletion: () -> Void
+    let onMakeBestResult: () -> Void
+    let onRequestDeleteBestResult: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var image: UIImage?
     @State private var requestID: PHImageRequestID?
@@ -3479,6 +3674,9 @@ private struct PhotoPreviewSheetView: View {
     @State private var failureTitle: String = "Photo unavailable"
     @State private var failureMessage: String = "Tap to retry"
     @State private var isPermissionFailure: Bool = false
+    @State private var isShowingBestResultDeleteConfirmation: Bool = false
+
+    private var tile: PhotoTile { context.tile }
 
     var body: some View {
         ZStack {
@@ -3499,9 +3697,9 @@ private struct PhotoPreviewSheetView: View {
                                 Text(sectionLabel)
                                     .font(.system(.title2, weight: .black).width(.compressed))
                                     .foregroundStyle(AppPalette.primaryText)
-                                Text(tile.primaryBadge ?? (tile.isKeeper ? "Recommended Keep" : "Review Photo"))
+                                Text(previewStateLabel)
                                     .font(.subheadline.weight(.black))
-                                    .foregroundStyle(tile.isKeeper ? AppPalette.acid : AppPalette.secondaryText)
+                                    .foregroundStyle(context.isBestResult || context.isUserKept ? AppPalette.acid : (isSelected ? AppPalette.danger : AppPalette.secondaryText))
                             }
                             Spacer()
                             Button("Close") { dismiss() }
@@ -3510,31 +3708,17 @@ private struct PhotoPreviewSheetView: View {
                         }
 
                         VStack(alignment: .leading, spacing: 9) {
-                            metadataLine("Recommendation", value: tile.isKeeper ? "Keep" : (isSelected ? "Selected for deletion" : "Not selected"))
+                            metadataLine("Current state", value: previewStateLabel)
                             metadataLine("Quality score", value: "\(tile.qualityScore)")
                             if let confidenceLabel = tile.confidenceLabel { metadataLine("Confidence", value: confidenceLabel) }
                             metadataLine("Estimated size", value: tile.estimatedSizeMB.storageFormatted)
                             metadataLine("Recorded", value: dateText)
                             metadataLine("Location", value: tile.hasLocation ? "Available" : "Not available")
+                            if let groupTitle = context.groupTitle { metadataLine("Group", value: groupTitle) }
                             if tile.isFavorite { metadataLine("Protection", value: "Favorite — Keep") }
                         }
 
-                        if !tile.isKeeper && !tile.isFavorite {
-                            Button {
-                                onToggleSelection()
-                            } label: {
-                                Label(isSelected ? "Deselect Photo" : "Select for Deletion", systemImage: isSelected ? "checkmark.circle.fill" : "circle")
-                                    .font(.headline.weight(.black))
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 56)
-                                    .foregroundStyle(isSelected ? AppPalette.ink : AppPalette.primaryText)
-                                    .background(isSelected ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.elevatedBase, AppPalette.cardBase], startPoint: .topLeading, endPoint: .bottomTrailing), in: .rect(cornerRadius: 28, style: .continuous))
-                                    .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(isSelected ? AppPalette.primaryText.opacity(0.20) : AppPalette.border.opacity(0.70), lineWidth: 1) }
-                            }
-                            .buttonStyle(PremiumPressButtonStyle())
-                            .disabled(didFail)
-                            .opacity(didFail ? 0.48 : 1)
-                        }
+                        previewActionButtons
                     }
                     .padding(18)
                     .memoryCard(cornerRadius: 28)
@@ -3544,6 +3728,97 @@ private struct PhotoPreviewSheetView: View {
         }
         .task { loadImage() }
         .onDisappear(perform: cancelRequest)
+        .confirmationDialog(
+            "Delete Recommended Best Result?",
+            isPresented: $isShowingBestResultDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Delete This Photo", role: .destructive) {
+                onRequestDeleteBestResult()
+                dismiss()
+            }
+            Button("Keep One Photo", role: .cancel) {}
+        } message: {
+            Text(bestResultDeleteWarning)
+        }
+    }
+
+    private var previewStateLabel: String {
+        if context.isBestResult { return "Best Result • Keep" }
+        if context.isUserKept { return "Keep" }
+        if isSelected { return "Selected for deletion" }
+        if tile.isFavorite { return "Favorite • Keep" }
+        return "Needs review"
+    }
+
+    private var bestResultDeleteWarning: String {
+        if context.wouldDeleteEveryPhotoIfBestDeleted {
+            return "This is the photo Memory Cleaner AI recommended keeping. You are about to select every photo in this group for deletion. Are you sure you do not want to keep any photo from this group?"
+        }
+        return "This is the photo Memory Cleaner AI recommended keeping. You can still delete it, but make sure another copy or similar photo is selected to keep before continuing."
+    }
+
+    private var previewActionButtons: some View {
+        VStack(spacing: 10) {
+            Button {
+                onKeepPhoto()
+                dismiss()
+            } label: {
+                Label("Keep This Photo", systemImage: "checkmark.shield.fill")
+                    .font(.headline.weight(.black))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 54)
+                    .foregroundStyle(AppPalette.ink)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 27, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 27, style: .continuous).stroke(AppPalette.primaryText.opacity(0.20), lineWidth: 1) }
+                    .shadow(color: AppPalette.acid.opacity(0.22), radius: 14, y: 8)
+            }
+            .buttonStyle(PremiumPressButtonStyle())
+
+            if context.canMakeBestResult {
+                Button {
+                    onMakeBestResult()
+                    dismiss()
+                } label: {
+                    Label("Make Best Result / Keep This One", systemImage: "sparkles")
+                        .font(.headline.weight(.black))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 54)
+                        .foregroundStyle(AppPalette.primaryText)
+                        .background(AppPalette.elevatedBase.opacity(0.74), in: .rect(cornerRadius: 27, style: .continuous))
+                        .overlay { RoundedRectangle(cornerRadius: 27, style: .continuous).stroke(AppPalette.acid.opacity(0.42), lineWidth: 1) }
+                }
+                .buttonStyle(PremiumPressButtonStyle())
+            }
+
+            if !tile.isFavorite {
+                Button(role: .destructive) {
+                    if context.isBestResult {
+                        isShowingBestResultDeleteConfirmation = true
+                    } else {
+                        onSelectForDeletion()
+                        dismiss()
+                    }
+                } label: {
+                    Label(context.isBestResult || isSelected ? "Delete This Photo" : "Select for Deletion", systemImage: "trash.fill")
+                        .font(.headline.weight(.black))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 54)
+                        .foregroundStyle(AppPalette.primaryText)
+                        .background(LinearGradient(colors: [AppPalette.danger, Color(red: 0.72, green: 0.05, blue: 0.03)], startPoint: .topLeading, endPoint: .bottomTrailing), in: .rect(cornerRadius: 27, style: .continuous))
+                        .overlay { RoundedRectangle(cornerRadius: 27, style: .continuous).stroke(AppPalette.primaryText.opacity(0.16), lineWidth: 1) }
+                        .shadow(color: AppPalette.danger.opacity(0.20), radius: 14, y: 8)
+                }
+                .buttonStyle(PremiumPressButtonStyle())
+                .disabled(didFail)
+                .opacity(didFail ? 0.48 : 1)
+            }
+
+            Button("Cancel") { dismiss() }
+                .font(.footnote.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+                .frame(minHeight: 44)
+        }
     }
 
     private var previewImage: some View {
