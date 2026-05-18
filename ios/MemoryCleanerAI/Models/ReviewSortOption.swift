@@ -17,6 +17,14 @@ nonisolated enum ReviewSortOption: String, CaseIterable, Identifiable, Sendable 
     case compressionSavingsHighest
     case screenRecordingsFirst
     case category
+    case extremelyHighConfidenceFirst
+    case largestGroupsFirst
+    case largestSavingsFirst
+    case oldCapturesFirst
+    case receiptsFirst
+    case confirmationsFirst
+    case blurWorstFirst
+    case focusLowestFirst
     case nameAZ
     case nameZA
     case duplicatesMost
@@ -58,12 +66,16 @@ nonisolated enum ReviewSortOption: String, CaseIterable, Identifiable, Sendable 
                 .dateNewest,
                 .dateOldest,
                 .sizeLargest,
+                .sizeSmallest,
                 .category,
+                .oldCapturesFirst,
+                .receiptsFirst,
+                .confirmationsFirst,
                 .location,
                 .selectedFirst,
                 .confidenceHighest
             ]
-        case .duplicates, .similar, .blurry:
+        case .similar:
             return [
                 .appRecommendations,
                 .dateNewest,
@@ -71,10 +83,42 @@ nonisolated enum ReviewSortOption: String, CaseIterable, Identifiable, Sendable 
                 .sizeLargest,
                 .sizeSmallest,
                 .location,
+                .confidenceHighest,
+                .extremelyHighConfidenceFirst,
+                .largestGroupsFirst,
+                .largestSavingsFirst,
                 .selectedFirst,
                 .keepRecommendationsFirst,
-                .favoritesFirst,
-                .confidenceHighest
+                .favoritesFirst
+            ]
+        case .blurry:
+            return [
+                .appRecommendations,
+                .dateNewest,
+                .dateOldest,
+                .sizeLargest,
+                .sizeSmallest,
+                .location,
+                .confidenceHighest,
+                .blurWorstFirst,
+                .focusLowestFirst,
+                .selectedFirst,
+                .favoritesFirst
+            ]
+        case .duplicates:
+            return [
+                .appRecommendations,
+                .dateNewest,
+                .dateOldest,
+                .sizeLargest,
+                .sizeSmallest,
+                .location,
+                .confidenceHighest,
+                .largestGroupsFirst,
+                .largestSavingsFirst,
+                .selectedFirst,
+                .keepRecommendationsFirst,
+                .favoritesFirst
             ]
         }
     }
@@ -115,6 +159,22 @@ nonisolated enum ReviewSortOption: String, CaseIterable, Identifiable, Sendable 
             return "Screen Recordings First"
         case .category:
             return "Category"
+        case .extremelyHighConfidenceFirst:
+            return "Extremely High Confidence First"
+        case .largestGroupsFirst:
+            return kind == .duplicates ? "Largest Duplicate Groups First" : "Largest Similar Groups First"
+        case .largestSavingsFirst:
+            return "Largest Storage Savings First"
+        case .oldCapturesFirst:
+            return "Old Captures First"
+        case .receiptsFirst:
+            return "Receipts First"
+        case .confirmationsFirst:
+            return "Confirmations First"
+        case .blurWorstFirst:
+            return "Blur Level — Worst First"
+        case .focusLowestFirst:
+            return "Focus Quality — Lowest First"
         case .nameAZ:
             return "Name — A to Z"
         case .nameZA:
@@ -162,6 +222,22 @@ nonisolated enum ReviewSortOption: String, CaseIterable, Identifiable, Sendable 
             return "Recordings"
         case .category:
             return "Category"
+        case .extremelyHighConfidenceFirst:
+            return "Extreme Confidence"
+        case .largestGroupsFirst:
+            return "Largest Groups"
+        case .largestSavingsFirst:
+            return "Top Savings"
+        case .oldCapturesFirst:
+            return "Old Captures"
+        case .receiptsFirst:
+            return "Receipts"
+        case .confirmationsFirst:
+            return "Confirmations"
+        case .blurWorstFirst:
+            return "Worst Blur"
+        case .focusLowestFirst:
+            return "Lowest Focus"
         case .nameAZ:
             return "A–Z"
         case .nameZA:
@@ -211,6 +287,22 @@ nonisolated enum ReviewSortOption: String, CaseIterable, Identifiable, Sendable 
             return "Moves screen recordings to the top for faster review."
         case .category:
             return "Groups screenshot types such as receipts, confirmations, old captures, and apps."
+        case .extremelyHighConfidenceFirst:
+            return "Moves visually similar groups with the strongest same-moment confidence to the top."
+        case .largestGroupsFirst:
+            return "Shows review groups with the most photos first."
+        case .largestSavingsFirst:
+            return "Shows groups with the largest estimated storage savings first."
+        case .oldCapturesFirst:
+            return "Moves old screenshots and captures likely safe to review to the top."
+        case .receiptsFirst:
+            return "Moves receipt screenshots to the top when detected."
+        case .confirmationsFirst:
+            return "Moves confirmation, booking, payment, and delivery screenshots to the top."
+        case .blurWorstFirst:
+            return "Shows the blurriest and lowest-quality photos first."
+        case .focusLowestFirst:
+            return "Prioritizes photos with the lowest focus quality score."
         case .nameAZ:
             return "Sorts duplicate contact groups alphabetically by primary name."
         case .nameZA:

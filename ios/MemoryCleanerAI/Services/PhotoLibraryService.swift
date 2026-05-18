@@ -117,7 +117,10 @@ nonisolated enum PhotoLibraryService {
                     isScreenshot: tile.isScreenshot,
                     isEdited: tile.isEdited,
                     isLowerQuality: tile.isLowerQuality,
-                    primaryBadge: tile.primaryBadge
+                    primaryBadge: tile.primaryBadge,
+                    confidenceLabel: tile.confidenceLabel,
+                    creationTime: tile.creationTime,
+                    hasLocation: tile.hasLocation
                 )
             }
 
@@ -223,7 +226,7 @@ nonisolated enum PhotoLibraryService {
         }
 
         let duplicateRawGroups = exactVisualGroups(from: sortedInfos)
-        let duplicateGroups = makeCleanerGroups(from: duplicateRawGroups, idPrefix: "duplicate", category: .exactDuplicates, confidence: 0.98)
+        let duplicateGroups = makeCleanerGroups(from: duplicateRawGroups, idPrefix: "duplicate", category: .exactDuplicates)
         var consumedIdentifiers = Set(duplicateRawGroups.flatMap { group in group.map(\.localIdentifier) })
 
         let screenshotInfos = sortedInfos.filter { $0.isScreenshot && !consumedIdentifiers.contains($0.localIdentifier) }
@@ -244,10 +247,7 @@ nonisolated enum PhotoLibraryService {
         similarRawGroups.append(contentsOf: nearVisualRawGroups)
         consumedIdentifiers.formUnion(nearVisualRawGroups.flatMap { group in group.map(\.localIdentifier) })
 
-        let timelineRawGroups = timelineGroups(from: sortedInfos, excluding: consumedIdentifiers)
-        similarRawGroups.append(contentsOf: timelineRawGroups)
-
-        let similarGroups = makeCleanerGroups(from: similarRawGroups, idPrefix: "similar", category: .similarPhotos, confidence: 0.91)
+        let similarGroups = makeCleanerGroups(from: similarRawGroups, idPrefix: "similar", category: .similarPhotos)
 
         return PhotoGroupedRecommendationResult(
             duplicateGroups: duplicateGroups,
@@ -259,7 +259,7 @@ nonisolated enum PhotoLibraryService {
 
     private static func exactVisualGroups(from infos: [PhotoAssetInfo]) -> [[PhotoAssetInfo]] {
         let hashableInfos = infos.filter { info in
-            info.visualHash != nil && !info.isScreenshot
+            info.visualHash != nil
         }
         let grouped = Dictionary(grouping: hashableInfos) { info in
             "\(info.pixelWidth)x\(info.pixelHeight)-\(info.estimatedSizeMB)-\(info.visualHash ?? 0)"
@@ -268,80 +268,135 @@ nonisolated enum PhotoLibraryService {
         return grouped.values
             .filter { $0.count >= 2 }
             .map { $0.sorted(by: newerFirst) }
-            .sorted(by: groupSort)
+            .sorted(by: exactDuplicateGroupSort)
     }
 
     private static func burstGroups(from infos: [PhotoAssetInfo], excluding consumedIdentifiers: Set<String>) -> [[PhotoAssetInfo]] {
         let burstInfos = infos.filter { info in
-            info.burstIdentifier != nil && !consumedIdentifiers.contains(info.localIdentifier)
+            info.burstIdentifier != nil && !info.isScreenshot && !info.isLikelyBlurry && !consumedIdentifiers.contains(info.localIdentifier)
         }
         let grouped = Dictionary(grouping: burstInfos) { $0.burstIdentifier ?? "" }
 
         return grouped.values
-            .filter { $0.count >= 2 }
-            .map { $0.sorted(by: newerFirst) }
-            .sorted(by: groupSort)
+            .compactMap { visuallyCoherentSimilarGroup(from: Array($0)) }
+            .sorted(by: similarGroupSort)
     }
 
     private static func nearVisualGroups(from infos: [PhotoAssetInfo], excluding consumedIdentifiers: Set<String>) -> [[PhotoAssetInfo]] {
+        let candidates = infos.filter { info in
+            info.visualHash != nil && !info.isScreenshot && !info.isLikelyBlurry && !consumedIdentifiers.contains(info.localIdentifier)
+        }
+        let candidatesByAspect = Dictionary(grouping: candidates) { $0.aspectBucket }
         var groups: [[PhotoAssetInfo]] = []
-        var groupIndexesByAspect: [String: [Int]] = [:]
+        var consumed = Set<String>()
 
-        for info in infos where !consumedIdentifiers.contains(info.localIdentifier) {
-            guard let visualHash = info.visualHash else { continue }
-            let candidateIndexes = groupIndexesByAspect[info.aspectBucket, default: []]
-            let matchedIndex = candidateIndexes.first { index in
-                guard let representativeHash = groups[index].first?.visualHash else { return false }
-                return hammingDistance(visualHash, representativeHash) <= 5
+        for bucket in candidatesByAspect.keys.sorted() {
+            let bucketCandidates = candidatesByAspect[bucket, default: []].sorted { lhs, rhs in
+                if lhs.creationTime == rhs.creationTime { return lhs.localIdentifier < rhs.localIdentifier }
+                return lhs.creationTime < rhs.creationTime
             }
 
-            if let matchedIndex {
-                groups[matchedIndex].append(info)
-            } else {
-                groups.append([info])
-                groupIndexesByAspect[info.aspectBucket, default: []].append(groups.count - 1)
+            for info in bucketCandidates where !consumed.contains(info.localIdentifier) {
+                var group = [info]
+                consumed.insert(info.localIdentifier)
+
+                for candidate in bucketCandidates where !consumed.contains(candidate.localIdentifier) {
+                    if isSimilarCandidate(info, candidate) || group.contains(where: { isSimilarCandidate($0, candidate) }) {
+                        group.append(candidate)
+                        consumed.insert(candidate.localIdentifier)
+                    }
+                }
+
+                if let coherentGroup = visuallyCoherentSimilarGroup(from: group) {
+                    groups.append(coherentGroup)
+                }
             }
         }
 
-        return groups
-            .filter { $0.count >= 2 }
-            .map { $0.sorted(by: newerFirst) }
-            .sorted(by: groupSort)
+        return groups.sorted(by: similarGroupSort)
     }
 
-    private static func timelineGroups(from infos: [PhotoAssetInfo], excluding consumedIdentifiers: Set<String>) -> [[PhotoAssetInfo]] {
-        var groups: [[PhotoAssetInfo]] = []
-        var currentGroup: [PhotoAssetInfo] = []
-
-        func flushCurrentGroup() {
-            guard currentGroup.count >= 2 else {
-                currentGroup.removeAll(keepingCapacity: true)
-                return
+    private static func visuallyCoherentSimilarGroup(from infos: [PhotoAssetInfo]) -> [PhotoAssetInfo]? {
+        let uniqueInfos = Array(Dictionary(grouping: infos, by: \.localIdentifier).values.compactMap(\.first))
+        guard uniqueInfos.count >= 2 else { return nil }
+        guard uniqueInfos.contains(where: { candidate in
+            uniqueInfos.contains { other in
+                candidate.localIdentifier != other.localIdentifier && isSimilarCandidate(candidate, other)
             }
-            groups.append(currentGroup.sorted(by: newerFirst))
-            currentGroup.removeAll(keepingCapacity: true)
+        }) else { return nil }
+        return uniqueInfos.sorted(by: newerFirst)
+    }
+
+    private static func isSimilarCandidate(_ lhs: PhotoAssetInfo, _ rhs: PhotoAssetInfo) -> Bool {
+        guard let lhsHash = lhs.visualHash, let rhsHash = rhs.visualHash else { return false }
+        guard !lhs.isScreenshot, !rhs.isScreenshot, !lhs.isLikelyBlurry, !rhs.isLikelyBlurry else { return false }
+        guard abs(lhs.aspectRatio - rhs.aspectRatio) <= 0.035 else { return false }
+
+        let distance = hammingDistance(lhsHash, rhsHash)
+        guard distance > 0 else { return false }
+
+        let timeGap = abs(lhs.creationTime - rhs.creationTime)
+        let hasLocationSupport = lhs.hasLocation && rhs.hasLocation
+
+        if timeGap <= 120 {
+            return distance <= 8
         }
+        if timeGap <= 600 {
+            return distance <= 6
+        }
+        if timeGap <= 1_800 {
+            return hasLocationSupport ? distance <= 5 : distance <= 4
+        }
+        return hasLocationSupport && distance <= 3
+    }
 
-        for info in infos where !consumedIdentifiers.contains(info.localIdentifier) {
-            guard let first = currentGroup.first, let last = currentGroup.last else {
-                currentGroup = [info]
-                continue
-            }
+    fileprivate static func similarConfidenceLabel(for members: [PhotoAssetInfo]) -> String {
+        let timeSpan = photoTimeSpan(in: members)
+        let minimumDistance = minimumVisualDistance(in: members)
+        let hasLocationSupport = members.filter(\.hasLocation).count >= 2
 
-            let threshold: TimeInterval = first.isScreenshot ? 180 : 95
-            let isCloseInTime = info.creationTime - last.creationTime <= threshold
-            let isSameVisualFamily = abs(info.aspectRatio - first.aspectRatio) <= 0.026 && info.isScreenshot == first.isScreenshot
+        if minimumDistance <= 4 && timeSpan <= 120 && hasLocationSupport {
+            return "Extremely High Confidence Match"
+        }
+        if minimumDistance <= 5 && timeSpan <= 120 {
+            return "Extremely High Confidence Match"
+        }
+        if minimumDistance <= 6 && timeSpan <= 600 {
+            return "High Confidence Match"
+        }
+        if minimumDistance <= 7 && timeSpan <= 1_800 && (hasLocationSupport || timeSpan <= 600) {
+            return "Medium Confidence Match"
+        }
+        return "Needs Review"
+    }
 
-            if isCloseInTime && isSameVisualFamily {
-                currentGroup.append(info)
-            } else {
-                flushCurrentGroup()
-                currentGroup = [info]
+    fileprivate static func similarConfidence(for members: [PhotoAssetInfo]) -> Double {
+        switch similarConfidenceLabel(for: members) {
+        case "Extremely High Confidence Match":
+            return 0.97
+        case "High Confidence Match":
+            return 0.92
+        case "Medium Confidence Match":
+            return 0.84
+        default:
+            return 0.68
+        }
+    }
+
+    private static func photoTimeSpan(in members: [PhotoAssetInfo]) -> TimeInterval {
+        guard let earliest = members.map(\.creationTime).min(), let latest = members.map(\.creationTime).max() else { return .greatestFiniteMagnitude }
+        return max(0, latest - earliest)
+    }
+
+    private static func minimumVisualDistance(in members: [PhotoAssetInfo]) -> Int {
+        var bestDistance = Int.max
+        for lhsIndex in members.indices {
+            for rhsIndex in members.indices where rhsIndex > lhsIndex {
+                guard let lhsHash = members[lhsIndex].visualHash, let rhsHash = members[rhsIndex].visualHash else { continue }
+                bestDistance = min(bestDistance, hammingDistance(lhsHash, rhsHash))
             }
         }
-
-        flushCurrentGroup()
-        return groups.sorted(by: groupSort)
+        return bestDistance == Int.max ? 64 : bestDistance
     }
 
     private static func makeScreenshotGroups(from infos: [PhotoAssetInfo]) -> [CleanerPhotoGroup] {
@@ -430,8 +485,7 @@ nonisolated enum PhotoLibraryService {
     private static func makeCleanerGroups(
         from rawGroups: [[PhotoAssetInfo]],
         idPrefix: String,
-        category: PhotoCleanupCategory,
-        confidence: Double
+        category: PhotoCleanupCategory
     ) -> [CleanerPhotoGroup] {
         rawGroups.enumerated().compactMap { index, rawGroup in
             let uniqueMembers = Array(Dictionary(grouping: rawGroup, by: \.localIdentifier).values.compactMap(\.first))
@@ -460,6 +514,7 @@ nonisolated enum PhotoLibraryService {
                     isEdited: info.isEdited,
                     isLowerQuality: category == .similarPhotos && score <= keeperScore - 7,
                     primaryBadge: category.primaryBadge(isKeeper: isKeeper, isFavorite: info.isFavorite),
+                    confidenceLabel: category.confidenceLabel(for: uniqueMembers),
                     creationTime: info.creationTime,
                     hasLocation: info.hasLocation
                 )
@@ -468,14 +523,15 @@ nonisolated enum PhotoLibraryService {
                 .filter { !$0.isKeeper && !$0.isFavorite }
                 .reduce(0) { partialResult, tile in partialResult + tile.estimatedSizeMB }
 
+            let groupConfidence = category.confidence(for: uniqueMembers)
             return CleanerPhotoGroup(
                 id: "\(idPrefix)-\(index)-\(keeper.localIdentifier)",
                 title: category.groupTitle(count: tiles.count),
-                subtitle: category.groupSubtitle(keeperIsFavorite: keeper.isFavorite),
+                subtitle: category.groupSubtitle(keeperIsFavorite: keeper.isFavorite, confidenceLabel: category.confidenceLabel(for: uniqueMembers)),
                 tiles: tiles,
                 recommendedKeeperID: keeper.localIdentifier,
                 reclaimableMB: reclaimableMB,
-                confidence: confidence
+                confidence: groupConfidence
             )
         }
         .sorted { lhs, rhs in
@@ -693,6 +749,23 @@ nonisolated enum PhotoLibraryService {
         return lhsStorage > rhsStorage
     }
 
+    private static func exactDuplicateGroupSort(_ lhs: [PhotoAssetInfo], _ rhs: [PhotoAssetInfo]) -> Bool {
+        let lhsSavings = max(0, lhs.sorted { qualityScore(for: $0) > qualityScore(for: $1) }.dropFirst().reduce(0) { $0 + $1.estimatedSizeMB })
+        let rhsSavings = max(0, rhs.sorted { qualityScore(for: $0) > qualityScore(for: $1) }.dropFirst().reduce(0) { $0 + $1.estimatedSizeMB })
+        if lhsSavings == rhsSavings { return lhs.count > rhs.count }
+        return lhsSavings > rhsSavings
+    }
+
+    private static func similarGroupSort(_ lhs: [PhotoAssetInfo], _ rhs: [PhotoAssetInfo]) -> Bool {
+        let lhsConfidence = similarConfidence(for: lhs)
+        let rhsConfidence = similarConfidence(for: rhs)
+        if lhsConfidence != rhsConfidence { return lhsConfidence > rhsConfidence }
+        let lhsStorage = lhs.reduce(0) { $0 + $1.estimatedSizeMB }
+        let rhsStorage = rhs.reduce(0) { $0 + $1.estimatedSizeMB }
+        if lhsStorage == rhsStorage { return lhs.count > rhs.count }
+        return lhsStorage > rhsStorage
+    }
+
     private static func previewAssetIdentifiers(for kind: ClusterKind, limit: Int) -> [String] {
         switch kind {
         case .duplicates:
@@ -805,26 +878,45 @@ nonisolated private enum PhotoCleanupCategory: Sendable {
         case .exactDuplicates:
             return "\(count) Exact Duplicates"
         case .similarPhotos:
-            return "\(count) Similars"
+            return "\(count) Similar Photos"
         }
     }
 
-    func groupSubtitle(keeperIsFavorite: Bool) -> String {
+    func groupSubtitle(keeperIsFavorite: Bool, confidenceLabel: String) -> String {
         switch self {
         case .exactDuplicates:
             return keeperIsFavorite ? "Favorite protected as recommended keep" : "Original kept, exact copies selected"
         case .similarPhotos:
-            return keeperIsFavorite ? "Favorite protected as recommended keep" : "Best result recommended, extras selected"
+            let keepText = keeperIsFavorite ? "Favorite protected as recommended keep" : "Best result recommended, extras selected"
+            return "\(confidenceLabel) • \(keepText)"
         }
     }
 
     func primaryBadge(isKeeper: Bool, isFavorite: Bool) -> String {
-        if isFavorite { return "Favorite" }
+        if isFavorite { return "Favorite — Keep" }
         switch self {
         case .exactDuplicates:
-            return isKeeper ? "Original" : "Exact Copy"
+            return isKeeper ? "Recommended Keep" : "Exact Copy"
         case .similarPhotos:
             return isKeeper ? "Best Result" : "Selected for Deletion"
+        }
+    }
+
+    func confidenceLabel(for members: [PhotoAssetInfo]) -> String {
+        switch self {
+        case .exactDuplicates:
+            return "98% safe duplicate recommendations"
+        case .similarPhotos:
+            return PhotoLibraryService.similarConfidenceLabel(for: members)
+        }
+    }
+
+    func confidence(for members: [PhotoAssetInfo]) -> Double {
+        switch self {
+        case .exactDuplicates:
+            return 0.98
+        case .similarPhotos:
+            return PhotoLibraryService.similarConfidence(for: members)
         }
     }
 }

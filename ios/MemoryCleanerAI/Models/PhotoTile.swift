@@ -12,6 +12,7 @@ nonisolated struct PhotoTile: Identifiable, Hashable, Sendable {
     let isEdited: Bool
     let isLowerQuality: Bool
     let primaryBadge: String?
+    let confidenceLabel: String?
     let creationTime: TimeInterval
     let hasLocation: Bool
 
@@ -27,6 +28,7 @@ nonisolated struct PhotoTile: Identifiable, Hashable, Sendable {
         isEdited: Bool = false,
         isLowerQuality: Bool = false,
         primaryBadge: String? = nil,
+        confidenceLabel: String? = nil,
         creationTime: TimeInterval = 0,
         hasLocation: Bool = false
     ) {
@@ -41,6 +43,7 @@ nonisolated struct PhotoTile: Identifiable, Hashable, Sendable {
         self.isEdited = isEdited
         self.isLowerQuality = isLowerQuality
         self.primaryBadge = primaryBadge
+        self.confidenceLabel = confidenceLabel
         self.creationTime = creationTime
         self.hasLocation = hasLocation
     }

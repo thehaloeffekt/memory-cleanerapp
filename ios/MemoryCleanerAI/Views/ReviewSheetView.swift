@@ -1265,10 +1265,22 @@ struct ReviewSheetView: View {
             return lhs.recommendedKeepCount == rhs.recommendedKeepCount ? lhs.confidence > rhs.confidence : lhs.recommendedKeepCount > rhs.recommendedKeepCount
         case .favoritesFirst:
             return favoritePhotoCount(lhs) == favoritePhotoCount(rhs) ? lhs.confidence > rhs.confidence : favoritePhotoCount(lhs) > favoritePhotoCount(rhs)
-        case .confidenceHighest:
+        case .confidenceHighest, .extremelyHighConfidenceFirst:
             return lhs.confidence == rhs.confidence ? lhs.reclaimableMB > rhs.reclaimableMB : lhs.confidence > rhs.confidence
+        case .largestGroupsFirst:
+            return lhs.tiles.count == rhs.tiles.count ? lhs.reclaimableMB > rhs.reclaimableMB : lhs.tiles.count > rhs.tiles.count
+        case .largestSavingsFirst:
+            return lhs.reclaimableMB == rhs.reclaimableMB ? lhs.confidence > rhs.confidence : lhs.reclaimableMB > rhs.reclaimableMB
         case .category:
             return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+        case .oldCapturesFirst:
+            return screenshotPriority(lhs, preferred: "Old Capture") == screenshotPriority(rhs, preferred: "Old Capture") ? lhs.reclaimableMB > rhs.reclaimableMB : screenshotPriority(lhs, preferred: "Old Capture") > screenshotPriority(rhs, preferred: "Old Capture")
+        case .receiptsFirst:
+            return screenshotPriority(lhs, preferred: "Receipt") == screenshotPriority(rhs, preferred: "Receipt") ? lhs.reclaimableMB > rhs.reclaimableMB : screenshotPriority(lhs, preferred: "Receipt") > screenshotPriority(rhs, preferred: "Receipt")
+        case .confirmationsFirst:
+            return screenshotPriority(lhs, preferred: "Confirmation") == screenshotPriority(rhs, preferred: "Confirmation") ? lhs.reclaimableMB > rhs.reclaimableMB : screenshotPriority(lhs, preferred: "Confirmation") > screenshotPriority(rhs, preferred: "Confirmation")
+        case .blurWorstFirst, .focusLowestFirst:
+            return blurPriority(lhs) == blurPriority(rhs) ? lhs.reclaimableMB > rhs.reclaimableMB : blurPriority(lhs) > blurPriority(rhs)
         default:
             return photoRecommendationScore(lhs) == photoRecommendationScore(rhs) ? lhs.reclaimableMB > rhs.reclaimableMB : photoRecommendationScore(lhs) > photoRecommendationScore(rhs)
         }
@@ -1292,10 +1304,20 @@ struct ReviewSheetView: View {
             return lhs.isKeeper == rhs.isKeeper ? lhs.qualityScore > rhs.qualityScore : lhs.isKeeper && !rhs.isKeeper
         case .favoritesFirst:
             return lhs.isFavorite == rhs.isFavorite ? lhs.qualityScore > rhs.qualityScore : lhs.isFavorite && !rhs.isFavorite
-        case .confidenceHighest:
-            return lhs.qualityScore == rhs.qualityScore ? lhs.estimatedSizeMB > rhs.estimatedSizeMB : lhs.qualityScore > rhs.qualityScore
+        case .confidenceHighest, .extremelyHighConfidenceFirst:
+            return confidenceRank(lhs) == confidenceRank(rhs) ? lhs.qualityScore > rhs.qualityScore : confidenceRank(lhs) > confidenceRank(rhs)
+        case .largestGroupsFirst, .largestSavingsFirst:
+            return lhs.estimatedSizeMB == rhs.estimatedSizeMB ? lhs.qualityScore < rhs.qualityScore : lhs.estimatedSizeMB > rhs.estimatedSizeMB
         case .category:
             return (lhs.primaryBadge ?? "Other").localizedStandardCompare(rhs.primaryBadge ?? "Other") == .orderedAscending
+        case .oldCapturesFirst:
+            return tileBadgePriority(lhs, preferred: "Old Capture") == tileBadgePriority(rhs, preferred: "Old Capture") ? lhs.creationTime < rhs.creationTime : tileBadgePriority(lhs, preferred: "Old Capture") > tileBadgePriority(rhs, preferred: "Old Capture")
+        case .receiptsFirst:
+            return tileBadgePriority(lhs, preferred: "Receipt") == tileBadgePriority(rhs, preferred: "Receipt") ? lhs.creationTime < rhs.creationTime : tileBadgePriority(lhs, preferred: "Receipt") > tileBadgePriority(rhs, preferred: "Receipt")
+        case .confirmationsFirst:
+            return tileBadgePriority(lhs, preferred: "Confirmation") == tileBadgePriority(rhs, preferred: "Confirmation") ? lhs.creationTime < rhs.creationTime : tileBadgePriority(lhs, preferred: "Confirmation") > tileBadgePriority(rhs, preferred: "Confirmation")
+        case .blurWorstFirst, .focusLowestFirst:
+            return blurPriority(lhs) == blurPriority(rhs) ? lhs.estimatedSizeMB > rhs.estimatedSizeMB : blurPriority(lhs) > blurPriority(rhs)
         default:
             return photoTileRecommendationScore(lhs) == photoTileRecommendationScore(rhs) ? lhs.estimatedSizeMB > rhs.estimatedSizeMB : photoTileRecommendationScore(lhs) > photoTileRecommendationScore(rhs)
         }
@@ -1386,14 +1408,29 @@ struct ReviewSheetView: View {
 
     private func photoRecommendationScore(_ group: CleanerPhotoGroup) -> Double {
         let protectedPenalty = Double(favoritePhotoCount(group)) * 0.08
-        return group.confidence * 1000 + Double(group.reclaimableMB) + Double(group.selectedDeletionCount * 22) - protectedPenalty
+        let categoryBoost: Double
+        switch cluster.kind {
+        case .duplicates:
+            categoryBoost = group.confidence * 1200 + Double(group.tiles.count * 28)
+        case .similar:
+            categoryBoost = group.confidence * 1300 + Double(group.tiles.count * 20)
+        case .screenshots:
+            categoryBoost = Double(screenshotPriority(group, preferred: "Old Capture") * 160) + group.confidence * 900
+        case .blurry:
+            categoryBoost = Double(blurPriority(group) * 150) + group.confidence * 900
+        default:
+            categoryBoost = group.confidence * 1000
+        }
+        return categoryBoost + Double(group.reclaimableMB) + Double(group.selectedDeletionCount * 22) - protectedPenalty
     }
 
     private func photoTileRecommendationScore(_ tile: PhotoTile) -> Double {
         let selectedBoost = selectedTileIDs.contains(tile.id) ? 180.0 : 0.0
         let keepPenalty = tile.isKeeper || tile.isFavorite ? -240.0 : 0.0
         let lowQualityBoost = tile.isLowerQuality ? 120.0 : 0.0
-        return Double(tile.qualityScore) + Double(tile.estimatedSizeMB) + selectedBoost + lowQualityBoost + keepPenalty
+        let confidenceBoost = Double(confidenceRank(tile) * 70)
+        let blurBoost = cluster.kind == .blurry ? Double(blurPriority(tile) * 42) : 0.0
+        return Double(tile.qualityScore) + Double(tile.estimatedSizeMB) + selectedBoost + lowQualityBoost + confidenceBoost + blurBoost + keepPenalty
     }
 
     private func videoRecommendationScore(_ group: VideoCleanupGroup) -> Double {
@@ -1416,6 +1453,37 @@ struct ReviewSheetView: View {
     private func selectedPhotoCount(_ group: CleanerPhotoGroup) -> Int { group.tiles.filter { selectedTileIDs.contains($0.id) }.count }
     private func favoritePhotoCount(_ group: CleanerPhotoGroup) -> Int { group.tiles.filter(\.isFavorite).count }
     private func locationScore(_ tiles: [PhotoTile]) -> Int { tiles.filter(\.hasLocation).count }
+    private func confidenceRank(_ tile: PhotoTile) -> Int {
+        switch tile.confidenceLabel {
+        case "Extremely High Confidence Match": 4
+        case "High Confidence Match": 3
+        case "Medium Confidence Match": 2
+        case "Needs Review": 1
+        default: tile.qualityScore / 25
+        }
+    }
+    private func screenshotPriority(_ group: CleanerPhotoGroup, preferred: String) -> Int {
+        group.tiles.map { tileBadgePriority($0, preferred: preferred) }.max() ?? 0
+    }
+    private func tileBadgePriority(_ tile: PhotoTile, preferred: String) -> Int {
+        let badge = tile.primaryBadge ?? "Other"
+        if badge.localizedCaseInsensitiveContains(preferred) { return 4 }
+        if preferred == "Confirmation" && (badge.localizedCaseInsensitiveContains("Confirmation") || badge.localizedCaseInsensitiveContains("Payment") || badge.localizedCaseInsensitiveContains("Booking")) { return 4 }
+        if badge.localizedCaseInsensitiveContains("Old Capture") { return 3 }
+        if badge.localizedCaseInsensitiveContains("Screenshot") { return 2 }
+        return 1
+    }
+    private func blurPriority(_ group: CleanerPhotoGroup) -> Int {
+        group.tiles.map(blurPriority).max() ?? 0
+    }
+    private func blurPriority(_ tile: PhotoTile) -> Int {
+        switch tile.primaryBadge {
+        case "Blurry": 4
+        case "Low Focus": 3
+        case "Poor Sharpness": 2
+        default: tile.isLowerQuality ? 1 : 0
+        }
+    }
     private func newestVideoDate(in group: VideoCleanupGroup) -> TimeInterval { group.videos.map(\.creationTime).max() ?? 0 }
     private func oldestVideoDate(in group: VideoCleanupGroup) -> TimeInterval { group.videos.map(\.creationTime).min() ?? 0 }
     private func videoOriginalSize(_ group: VideoCleanupGroup) -> Int { group.videos.reduce(0) { $0 + $1.originalSizeMB } }
@@ -2385,8 +2453,10 @@ private struct PhotoPreviewSheetView: View {
                         VStack(alignment: .leading, spacing: 9) {
                             metadataLine("Recommendation", value: tile.isKeeper ? "Keep" : (isSelected ? "Selected for deletion" : "Not selected"))
                             metadataLine("Quality score", value: "\(tile.qualityScore)")
+                            if let confidenceLabel = tile.confidenceLabel { metadataLine("Confidence", value: confidenceLabel) }
                             metadataLine("Estimated size", value: tile.estimatedSizeMB.storageFormatted)
                             metadataLine("Recorded", value: dateText)
+                            metadataLine("Location", value: tile.hasLocation ? "Available" : "Not available")
                             if tile.isFavorite { metadataLine("Protection", value: "Favorite — Keep") }
                         }
 
