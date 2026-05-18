@@ -82,8 +82,8 @@ nonisolated enum VideoLibraryService {
             id: "heavy-videos",
             kind: .videos,
             title: "Large videos",
-            subtitle: result.groups.isEmpty ? "No large or long videos found" : "\(result.summary.largeVideosFound) videos ready for compression review",
-            itemCount: result.summary.largeVideosFound,
+            subtitle: result.groups.isEmpty ? "No videos found" : "\(result.summary.videosScanned) videos ready for full review",
+            itemCount: result.summary.videosScanned,
             reclaimableMB: result.summary.estimatedSavingsMB,
             confidence: result.groups.isEmpty ? 0 : 0.89,
             tiles: previewTiles.isEmpty ? PhotoTile.makeSet(prefix: "video-empty", symbols: ["video.fill", "checkmark.seal.fill", "sparkles"], keeperIndex: 1) : previewTiles,
@@ -108,16 +108,19 @@ nonisolated enum VideoLibraryService {
     }
 
     private static func makeGroupedRecommendations(from infos: [VideoAssetInfo]) -> [VideoCleanupGroup] {
-        let qualifyingInfos = infos.filter(\.isCleanupWorthy)
-        guard !qualifyingInfos.isEmpty else { return [] }
+        let allInfos = uniqueVideos(from: infos).sorted { lhs, rhs in
+            if lhs.creationTime == rhs.creationTime { return lhs.localIdentifier < rhs.localIdentifier }
+            return lhs.creationTime > rhs.creationTime
+        }
+        guard !allInfos.isEmpty else { return [] }
 
-        let largestVideos = Array(qualifyingInfos.sorted { $0.estimatedSizeMB > $1.estimatedSizeMB }.prefix(80))
-        let longestVideos = Array(qualifyingInfos.filter { $0.durationSeconds >= 300 }.sorted { $0.durationSeconds > $1.durationSeconds }.prefix(60))
-        let screenRecordings = qualifyingInfos.filter(\.isScreenRecording).sorted { $0.estimatedSizeMB > $1.estimatedSizeMB }
-        let fourKVideos = qualifyingInfos.filter(\.is4K).sorted { $0.estimatedSizeMB > $1.estimatedSizeMB }
-        let compressibleVideos = qualifyingInfos.filter(\.isCompressible).sorted { $0.estimatedSavingsMB > $1.estimatedSavingsMB }
-        let recentLargeVideos = qualifyingInfos.filter(\.isRecentlyCreated).sorted { $0.creationTime > $1.creationTime }
-        let olderLargeVideos = qualifyingInfos.filter { !$0.isRecentlyCreated }.sorted { $0.estimatedSizeMB > $1.estimatedSizeMB }
+        let largestVideos = Array(allInfos.sorted { $0.estimatedSizeMB > $1.estimatedSizeMB }.prefix(120))
+        let longestVideos = Array(allInfos.filter { $0.durationSeconds >= 60 }.sorted { $0.durationSeconds > $1.durationSeconds }.prefix(120))
+        let screenRecordings = allInfos.filter(\.isScreenRecording).sorted { $0.estimatedSizeMB > $1.estimatedSizeMB }
+        let fourKVideos = allInfos.filter(\.is4K).sorted { $0.estimatedSizeMB > $1.estimatedSizeMB }
+        let compressibleVideos = allInfos.filter(\.isCompressible).sorted { $0.estimatedSavingsMB > $1.estimatedSavingsMB }
+        let recentLargeVideos = allInfos.filter(\.isRecentlyCreated).sorted { $0.creationTime > $1.creationTime }
+        let olderLargeVideos = allInfos.filter { !$0.isRecentlyCreated }.sorted { $0.estimatedSizeMB > $1.estimatedSizeMB }
 
         var groups: [VideoCleanupGroup] = []
         var consumedInPrimarySections = Set<String>()
@@ -125,10 +128,10 @@ nonisolated enum VideoLibraryService {
         appendGroup(
             to: &groups,
             infos: largestVideos,
-            id: "largest-videos",
-            title: "Largest Videos",
-            subtitle: "Biggest files found across your full video library",
-            suggestedAction: "Compress Recommended",
+            id: "all-videos-largest-first",
+            title: "All Videos",
+            subtitle: "Every accessible video, sorted by storage impact",
+            suggestedAction: "Review before cleanup",
             confidence: 0.93,
             consumed: &consumedInPrimarySections
         )
@@ -193,6 +196,18 @@ nonisolated enum VideoLibraryService {
             consumed: &consumedInPrimarySections
         )
 
+        let remainingInfos = allInfos.filter { !consumedInPrimarySections.contains($0.localIdentifier) }
+        appendGroup(
+            to: &groups,
+            infos: remainingInfos,
+            id: "other-videos",
+            title: "Other Videos",
+            subtitle: "Smaller clips included for full review",
+            suggestedAction: "Keep or Review",
+            confidence: 0.72,
+            consumed: &consumedInPrimarySections
+        )
+
         return groups
     }
 
@@ -206,7 +221,7 @@ nonisolated enum VideoLibraryService {
         confidence: Double,
         consumed: inout Set<String>
     ) {
-        let uniqueInfos = uniqueVideos(from: infos).prefix(60)
+        let uniqueInfos = uniqueVideos(from: infos)
         guard !uniqueInfos.isEmpty else { return }
         let videos = uniqueInfos.map { makeVideoItem(from: $0, suggestedAction: suggestedAction) }
         guard !videos.isEmpty else { return }
@@ -239,6 +254,10 @@ nonisolated enum VideoLibraryService {
             resolutionLabel: info.resolutionLabel,
             frameRateLabel: info.frameRateLabel,
             createdAtText: info.createdAtText,
+            recordedDateText: info.recordedDateText,
+            recordedTimeText: info.recordedTimeText,
+            locationText: info.locationText,
+            fileTypeLabel: info.fileTypeLabel,
             isSelectedByDefault: isSelected,
             isFavorite: info.isFavorite,
             isProtected: info.isFavorite,
@@ -249,9 +268,7 @@ nonisolated enum VideoLibraryService {
     }
 
     private static func makeSummary(from infos: [VideoAssetInfo], groups: [VideoCleanupGroup]) -> VideoScanSummary {
-        let uniqueVideos = uniqueVideos(from: groups.flatMap { group in
-            group.videos.compactMap { video in infos.first { $0.localIdentifier == video.assetIdentifier } }
-        })
+        let uniqueVideos = uniqueVideos(from: infos)
         let selectedVideos = uniqueVideos.filter { !$0.isFavorite && $0.estimatedSavingsMB >= 30 && actionLabel(for: $0, fallback: "Compress video") != "Already Optimized" }
         let originalStorage = selectedVideos.reduce(0) { $0 + $1.estimatedSizeMB }
         let afterCompression = selectedVideos.reduce(0) { $0 + $1.estimatedCompressedSizeMB(for: .balanced) }
@@ -260,7 +277,7 @@ nonisolated enum VideoLibraryService {
 
         return VideoScanSummary(
             videosScanned: infos.count,
-            largeVideosFound: uniqueVideos.count,
+            largeVideosFound: uniqueVideos.filter(\.isCleanupWorthy).count,
             selectedForCompressionCount: selectedVideos.count,
             selectedForDeletionCount: 0,
             originalStorageMB: originalStorage,
@@ -283,7 +300,7 @@ nonisolated enum VideoLibraryService {
 
     private static func actionLabel(for info: VideoAssetInfo, fallback: String) -> String {
         if info.isFavorite { return "Favorite — Keep" }
-        if info.estimatedSavingsMB < 18 { return "Already Optimized" }
+        if info.estimatedSavingsMB < 18 && !info.isScreenRecording { return "Already Optimized" }
         if info.isScreenRecording { return "Remove screen recording" }
         if info.is4K { return "Compress from 4K to 1080p" }
         if info.estimatedSizeMB >= 500 { return "Large File" }
@@ -329,9 +346,9 @@ nonisolated struct VideoScanProgress: Sendable {
 
 nonisolated enum VideoScanStage: String, Sendable {
     case readingLibrary = "Reading video library"
-    case findingLargeVideos = "Finding large videos"
+    case findingLargeVideos = "Reading video metadata"
     case checkingDuration = "Checking video duration"
-    case estimatingCompression = "Estimating compression savings"
+    case estimatingCompression = "Preparing video previews"
     case preparingRecommendations = "Preparing recommendations"
 }
 
@@ -363,6 +380,9 @@ nonisolated private struct VideoAssetInfo: Hashable, Sendable {
     let mediaSubtypesRawValue: UInt
     let sourceIndex: Int
     let resourceSizeMB: Int?
+    let locationLatitude: Double?
+    let locationLongitude: Double?
+    let fileTypeLabel: String
 
     init(asset: PHAsset, sourceIndex: Int) {
         let creationDate = asset.creationDate ?? .distantPast
@@ -377,6 +397,9 @@ nonisolated private struct VideoAssetInfo: Hashable, Sendable {
         self.mediaSubtypesRawValue = asset.mediaSubtypes.rawValue
         self.sourceIndex = sourceIndex
         self.resourceSizeMB = Self.resourceSizeMB(for: asset)
+        self.locationLatitude = asset.location?.coordinate.latitude
+        self.locationLongitude = asset.location?.coordinate.longitude
+        self.fileTypeLabel = Self.fileTypeLabel(for: asset)
     }
 
     var estimatedSizeMB: Int {
@@ -459,12 +482,40 @@ nonisolated private struct VideoAssetInfo: Hashable, Sendable {
     }
 
     var createdAtText: String {
+        guard creationTime > Date.distantPast.timeIntervalSince1970 + 1 else { return "Date recorded: Not available" }
         let date = Date(timeIntervalSince1970: creationTime)
         return date.formatted(.dateTime.month(.abbreviated).day().year())
     }
 
+    var recordedDateText: String {
+        guard creationTime > Date.distantPast.timeIntervalSince1970 + 1 else { return "Date recorded: Not available" }
+        let date = Date(timeIntervalSince1970: creationTime)
+        return date.formatted(.dateTime.month(.abbreviated).day().year())
+    }
+
+    var recordedTimeText: String {
+        guard creationTime > Date.distantPast.timeIntervalSince1970 + 1 else { return "Time recorded: Not available" }
+        let date = Date(timeIntervalSince1970: creationTime)
+        return date.formatted(.dateTime.hour().minute())
+    }
+
+    var locationText: String {
+        guard let locationLatitude, let locationLongitude else { return "Not available" }
+        return String(format: "%.4f, %.4f", locationLatitude, locationLongitude)
+    }
+
     private var mediaSubtypes: PHAssetMediaSubtype {
         PHAssetMediaSubtype(rawValue: mediaSubtypesRawValue)
+    }
+
+    private static func fileTypeLabel(for asset: PHAsset) -> String {
+        let resources = PHAssetResource.assetResources(for: asset)
+        guard let resource = resources.first(where: { $0.type == .video || $0.type == .fullSizeVideo }) ?? resources.first else { return "Not available" }
+        let filenameExtension = (resource.originalFilename as NSString).pathExtension.uppercased()
+        if !filenameExtension.isEmpty { return filenameExtension }
+        if resource.uniformTypeIdentifier.localizedCaseInsensitiveContains("quicktime") { return "MOV" }
+        if resource.uniformTypeIdentifier.localizedCaseInsensitiveContains("mpeg-4") { return "MP4" }
+        return resource.uniformTypeIdentifier.isEmpty ? "Not available" : resource.uniformTypeIdentifier
     }
 
     private static func resourceSizeMB(for asset: PHAsset) -> Int? {

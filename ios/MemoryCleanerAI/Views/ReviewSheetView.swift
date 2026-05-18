@@ -1,6 +1,7 @@
 import SwiftUI
 import Photos
 import UIKit
+import AVKit
 
 struct ReviewSheetView: View {
     let cluster: CleanerCluster
@@ -9,6 +10,7 @@ struct ReviewSheetView: View {
     @State private var selectedContactIDs: Set<String>
     @State private var selectedVideoIDs: Set<String>
     @State private var previewTile: PhotoTile?
+    @State private var previewVideo: VideoCleanupItem?
     @State private var isPhotoGridPreparing: Bool = true
     @State private var isShowingContactConfirmation: Bool = false
     @State private var isShowingVideoConfirmation: Bool = false
@@ -120,12 +122,27 @@ struct ReviewSheetView: View {
                     actionBar
                 }
             }
-            .alert("Preview", isPresented: previewBinding) {
-                Button("Close", role: .cancel) { previewTile = nil }
-            } message: {
-                if let previewTile {
-                    Text("Quality score: \(previewTile.qualityScore). This placeholder represents a full-size preview before deletion.")
-                }
+            .sheet(item: $previewTile) { tile in
+                PhotoPreviewSheetView(
+                    tile: tile,
+                    sectionLabel: navigationTitle,
+                    isSelected: selectedTileIDs.contains(tile.id),
+                    onToggleSelection: { toggle(tile) }
+                )
+                .presentationDetents([.large])
+                .presentationContentInteraction(.scrolls)
+            }
+            .sheet(item: $previewVideo) { video in
+                VideoPreviewSheetView(
+                    video: video,
+                    isSelected: selectedVideoIDs.contains(video.id),
+                    compressedSizeMB: compressedSizeMB(for: video),
+                    savingsMB: max(0, video.originalSizeMB - compressedSizeMB(for: video)),
+                    compressionLevel: compressionLevel,
+                    onToggleSelection: { toggle(video) }
+                )
+                .presentationDetents([.large])
+                .presentationContentInteraction(.scrolls)
             }
             .alert("Review Merge", isPresented: $isShowingContactConfirmation) {
                 Button("Cancel", role: .cancel) { }
@@ -269,19 +286,15 @@ struct ReviewSheetView: View {
     }
 
     private var photoGrid: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 102), spacing: 12)], spacing: 12) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 14)], spacing: 14) {
             ForEach(cluster.tiles) { tile in
                 Button {
-                    if tile.isKeeper {
-                        previewTile = tile
-                    } else {
-                        toggle(tile)
-                    }
+                    previewTile = tile
                 } label: {
                     PhotoReviewTileView(tile: tile, isSelected: selectedTileIDs.contains(tile.id))
                 }
                 .buttonStyle(PremiumPressButtonStyle())
-                .accessibilityLabel(tile.isKeeper ? "Best photo kept" : "Toggle photo for cleanup")
+                .accessibilityLabel("Preview photo before cleanup")
             }
         }
         .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -552,7 +565,8 @@ struct ReviewSheetView: View {
                 VideoCleanupGroupView(
                     group: group,
                     selectedVideoIDs: $selectedVideoIDs,
-                    compressionLevel: compressionLevel
+                    compressionLevel: compressionLevel,
+                    previewVideo: $previewVideo
                 )
                 .contentReveal(delay: min(0.16, Double(index) * 0.018))
             }
@@ -901,15 +915,6 @@ struct ReviewSheetView: View {
         }
     }
 
-    private var previewBinding: Binding<Bool> {
-        Binding(
-            get: { previewTile != nil },
-            set: { isPresented in
-                if !isPresented { previewTile = nil }
-            }
-        )
-    }
-
     private var isContactsCluster: Bool {
         cluster.kind == .contacts
     }
@@ -1112,7 +1117,7 @@ struct ReviewSheetView: View {
     }
 
     private func toggle(_ tile: PhotoTile) {
-        guard !tile.isKeeper else { return }
+        guard !tile.isKeeper, !tile.isFavorite else { return }
         withAnimation(.snappy(duration: 0.18)) {
             if selectedTileIDs.contains(tile.id) {
                 selectedTileIDs.remove(tile.id)
@@ -1125,6 +1130,17 @@ struct ReviewSheetView: View {
     private func compressedSizeMB(for video: VideoCleanupItem) -> Int {
         let resolutionBoost = video.badges.contains("4K Video") ? 0.82 : 1.0
         return max(1, Int((Double(video.originalSizeMB) * compressionLevel.ratio * resolutionBoost).rounded()))
+    }
+
+    private func toggle(_ video: VideoCleanupItem) {
+        guard !video.isProtected else { return }
+        withAnimation(.snappy(duration: 0.18)) {
+            if selectedVideoIDs.contains(video.id) {
+                selectedVideoIDs.remove(video.id)
+            } else {
+                selectedVideoIDs.insert(video.id)
+            }
+        }
     }
 
     private func openPhotoSettings() {
@@ -1360,17 +1376,13 @@ private struct SimilarPhotoGroupView: View {
                 LazyHStack(spacing: 12) {
                     ForEach(group.tiles) { tile in
                         Button {
-                            if tile.isKeeper {
-                                previewTile = tile
-                            } else {
-                                toggle(tile)
-                            }
+                            previewTile = tile
                         } label: {
                             PhotoReviewTileView(tile: tile, isSelected: selectedTileIDs.contains(tile.id))
-                                .frame(width: 124)
+                                .frame(width: 172)
                         }
                         .buttonStyle(PremiumPressButtonStyle())
-                        .accessibilityLabel(tile.isKeeper ? "Best Result" : "Toggle similar photo for cleanup")
+                        .accessibilityLabel("Preview photo before cleanup")
                     }
                 }
                 .scrollTargetLayout()
@@ -1403,6 +1415,7 @@ private struct VideoCleanupGroupView: View {
     let group: VideoCleanupGroup
     @Binding var selectedVideoIDs: Set<String>
     let compressionLevel: VideoCompressionLevel
+    @Binding var previewVideo: VideoCleanupItem?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1428,7 +1441,7 @@ private struct VideoCleanupGroupView: View {
             LazyVStack(spacing: 10) {
                 ForEach(group.videos) { video in
                     Button {
-                        toggle(video)
+                        previewVideo = video
                     } label: {
                         VideoCleanupRowView(
                             video: video,
@@ -1438,8 +1451,7 @@ private struct VideoCleanupGroupView: View {
                         )
                     }
                     .buttonStyle(PremiumPressButtonStyle())
-                    .disabled(video.isProtected)
-                    .accessibilityLabel(video.isProtected ? "Favorite video protected" : "Toggle video compression")
+                    .accessibilityLabel("Preview video and review metadata")
                 }
             }
         }
@@ -1526,6 +1538,15 @@ private struct VideoCleanupRowView: View {
                 .font(.caption.weight(.black))
                 .lineLimit(1)
 
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("Recorded: \(video.recordedDateText) at \(video.recordedTimeText)", systemImage: "calendar")
+                    Label("Location: \(video.locationText)", systemImage: "location.fill")
+                    Label("File: \(video.fileTypeLabel)", systemImage: "doc.fill")
+                }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(AppPalette.secondaryText)
+                .lineLimit(1)
+
                 badgeRow
             }
 
@@ -1556,7 +1577,7 @@ private struct VideoCleanupRowView: View {
 
     private var thumbnailView: some View {
         AppPalette.background.opacity(0.92)
-            .frame(width: 74, height: 88)
+            .frame(width: 112, height: 132)
             .overlay {
                 ZStack {
                     LinearGradient(
@@ -1570,12 +1591,29 @@ private struct VideoCleanupRowView: View {
                             .aspectRatio(contentMode: .fill)
                             .transition(.opacity.combined(with: .scale(scale: 1.02)))
                             .allowsHitTesting(false)
+                    } else if didFailThumbnail {
+                        VStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.title3.weight(.black))
+                                .foregroundStyle(AppPalette.acid)
+                            Text("Video unavailable")
+                                .font(.system(size: 9, weight: .black, design: .rounded))
+                                .foregroundStyle(AppPalette.primaryText)
+                        }
+                        .multilineTextAlignment(.center)
+                        .padding(8)
+                        .allowsHitTesting(false)
                     } else {
-                        Image(systemName: "play.rectangle.fill")
-                            .font(.title2.weight(.black))
-                            .foregroundStyle(AppPalette.primaryText.opacity(0.92))
-                            .shadow(color: AppPalette.acid.opacity(0.28), radius: 9, y: 4)
-                            .allowsHitTesting(false)
+                        VStack(spacing: 6) {
+                            Image(systemName: "play.rectangle.fill")
+                                .font(.title2.weight(.black))
+                                .foregroundStyle(AppPalette.primaryText.opacity(0.92))
+                                .shadow(color: AppPalette.acid.opacity(0.28), radius: 9, y: 4)
+                            Text("Loading preview")
+                                .font(.system(size: 9, weight: .black, design: .rounded))
+                                .foregroundStyle(AppPalette.secondaryText)
+                        }
+                        .allowsHitTesting(false)
                     }
                 }
             }
@@ -1645,7 +1683,7 @@ private struct VideoCleanupRowView: View {
         options.isSynchronous = false
 
         let scale = UIScreen.main.scale
-        let targetSize = CGSize(width: 92 * scale, height: 112 * scale)
+        let targetSize = CGSize(width: 168 * scale, height: 198 * scale)
 
         requestID = PhotoLibraryService.thumbnailCachingManager.requestImage(
             for: asset,
@@ -1684,14 +1722,16 @@ private struct PhotoReviewTileView: View {
             .aspectRatio(0.78, contentMode: .fit)
             .overlay {
                 ZStack {
-                    placeholderArtwork
-
                     if let thumbnail {
                         Image(uiImage: thumbnail)
                             .resizable()
                             .aspectRatio(contentMode: .fill)
                             .transition(.opacity.combined(with: .scale(scale: 1.02)))
                             .allowsHitTesting(false)
+                    } else if didFailThumbnail {
+                        unavailableArtwork
+                    } else {
+                        loadingArtwork
                     }
                 }
             }
@@ -1758,18 +1798,46 @@ private struct PhotoReviewTileView: View {
         }
     }
 
-    private var placeholderArtwork: some View {
+    private var loadingArtwork: some View {
         ZStack {
             LinearGradient(
-                colors: [tile.isKeeper ? AppPalette.acid.opacity(0.58) : AppPalette.acid.opacity(0.18), AppPalette.graphite.opacity(0.90), AppPalette.background.opacity(0.86)],
+                colors: [AppPalette.acid.opacity(0.14), AppPalette.graphite.opacity(0.92), AppPalette.background.opacity(0.90)],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            Image(systemName: tile.symbolName)
-                .font(.system(size: 31, weight: .black))
-                .foregroundStyle(tile.isKeeper ? AppPalette.ink : AppPalette.primaryText.opacity(0.92))
-                .shadow(color: AppPalette.acid.opacity(0.28), radius: 9, y: 4)
-                .allowsHitTesting(false)
+            VStack(spacing: 8) {
+                Image(systemName: "photo")
+                    .font(.system(size: 26, weight: .black))
+                    .foregroundStyle(AppPalette.acid.opacity(0.80))
+                Text("Loading photo")
+                    .font(.system(size: 10, weight: .black, design: .rounded))
+                    .foregroundStyle(AppPalette.secondaryText)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    private var unavailableArtwork: some View {
+        ZStack {
+            LinearGradient(
+                colors: [AppPalette.elevatedBase.opacity(0.94), AppPalette.background.opacity(0.92)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            VStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 26, weight: .black))
+                    .foregroundStyle(AppPalette.acid)
+                Text("Photo unavailable")
+                    .font(.system(size: 10, weight: .black, design: .rounded))
+                    .foregroundStyle(AppPalette.primaryText)
+                Text("Tap to reload")
+                    .font(.system(size: 9, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AppPalette.secondaryText)
+            }
+            .multilineTextAlignment(.center)
+            .padding(8)
+            .allowsHitTesting(false)
         }
     }
 
@@ -1804,7 +1872,7 @@ private struct PhotoReviewTileView: View {
         options.isSynchronous = false
 
         let scale = UIScreen.main.scale
-        let targetSize = CGSize(width: 124 * scale, height: 160 * scale)
+        let targetSize = CGSize(width: 220 * scale, height: 282 * scale)
 
         requestID = PhotoLibraryService.thumbnailCachingManager.requestImage(
             for: asset,
@@ -1826,6 +1894,356 @@ private struct PhotoReviewTileView: View {
     private func cancelThumbnailRequest() {
         if let requestID {
             PhotoLibraryService.thumbnailCachingManager.cancelImageRequest(requestID)
+            self.requestID = nil
+        }
+    }
+}
+
+private struct PhotoPreviewSheetView: View {
+    let tile: PhotoTile
+    let sectionLabel: String
+    let isSelected: Bool
+    let onToggleSelection: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var image: UIImage?
+    @State private var requestID: PHImageRequestID?
+    @State private var didFail: Bool = false
+    @State private var dateText: String = "Not available"
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [AppPalette.secondaryBackground, AppPalette.background, .black],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
+
+            ScrollView {
+                VStack(spacing: 18) {
+                    previewImage
+
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(sectionLabel)
+                                    .font(.system(.title2, weight: .black).width(.compressed))
+                                    .foregroundStyle(AppPalette.primaryText)
+                                Text(tile.primaryBadge ?? (tile.isKeeper ? "Recommended Keep" : "Review Photo"))
+                                    .font(.subheadline.weight(.black))
+                                    .foregroundStyle(tile.isKeeper ? AppPalette.acid : AppPalette.secondaryText)
+                            }
+                            Spacer()
+                            Button("Close") { dismiss() }
+                                .font(.headline.weight(.black))
+                                .foregroundStyle(AppPalette.acid)
+                        }
+
+                        VStack(alignment: .leading, spacing: 9) {
+                            metadataLine("Recommendation", value: tile.isKeeper ? "Keep" : (isSelected ? "Selected for deletion" : "Not selected"))
+                            metadataLine("Quality score", value: "\(tile.qualityScore)")
+                            metadataLine("Estimated size", value: tile.estimatedSizeMB.storageFormatted)
+                            metadataLine("Recorded", value: dateText)
+                            if tile.isFavorite { metadataLine("Protection", value: "Favorite — Keep") }
+                        }
+
+                        if !tile.isKeeper && !tile.isFavorite {
+                            Button {
+                                onToggleSelection()
+                            } label: {
+                                Label(isSelected ? "Deselect Photo" : "Select for Deletion", systemImage: isSelected ? "checkmark.circle.fill" : "circle")
+                                    .font(.headline.weight(.black))
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 56)
+                                    .foregroundStyle(isSelected ? AppPalette.ink : AppPalette.primaryText)
+                                    .background(isSelected ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.elevatedBase, AppPalette.cardBase], startPoint: .topLeading, endPoint: .bottomTrailing), in: .rect(cornerRadius: 28, style: .continuous))
+                                    .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(isSelected ? AppPalette.primaryText.opacity(0.20) : AppPalette.border.opacity(0.70), lineWidth: 1) }
+                            }
+                            .buttonStyle(PremiumPressButtonStyle())
+                        }
+                    }
+                    .padding(18)
+                    .memoryCard(cornerRadius: 28)
+                }
+                .padding(20)
+            }
+        }
+        .task { loadImage() }
+        .onDisappear(perform: cancelRequest)
+    }
+
+    private var previewImage: some View {
+        Color.black.opacity(0.72)
+            .frame(maxWidth: .infinity)
+            .frame(height: 470)
+            .overlay {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .allowsHitTesting(false)
+                } else if didFail {
+                    VStack(spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 42, weight: .black))
+                            .foregroundStyle(AppPalette.acid)
+                        Text("Photo unavailable")
+                            .font(.headline.weight(.black))
+                            .foregroundStyle(AppPalette.primaryText)
+                        Button("Tap to reload") {
+                            didFail = false
+                            loadImage()
+                        }
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.acid)
+                    }
+                } else {
+                    VStack(spacing: 12) {
+                        Image(systemName: "photo")
+                            .font(.system(size: 42, weight: .black))
+                            .foregroundStyle(AppPalette.acid)
+                        Text("Loading photo")
+                            .font(.headline.weight(.black))
+                            .foregroundStyle(AppPalette.primaryText)
+                    }
+                }
+            }
+            .clipShape(.rect(cornerRadius: 30, style: .continuous))
+            .loadingShimmer(isActive: image == nil && !didFail)
+            .overlay { RoundedRectangle(cornerRadius: 30, style: .continuous).stroke(AppPalette.border.opacity(0.62), lineWidth: 1) }
+    }
+
+    private func metadataLine(_ label: String, value: String) -> some View {
+        HStack(alignment: .top) {
+            Text(label)
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.secondaryText)
+            Spacer(minLength: 14)
+            Text(value.isEmpty ? "Not available" : value)
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.primaryText)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    private func loadImage() {
+        guard requestID == nil, let assetIdentifier = tile.assetIdentifier else {
+            if tile.assetIdentifier == nil { didFail = true }
+            return
+        }
+        let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [assetIdentifier], options: nil)
+        guard let asset = fetchResult.firstObject else {
+            didFail = true
+            return
+        }
+        if let creationDate = asset.creationDate {
+            dateText = creationDate.formatted(.dateTime.month(.abbreviated).day().year().hour().minute())
+        }
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .none
+        options.isNetworkAccessAllowed = true
+        options.isSynchronous = false
+        let scale = UIScreen.main.scale
+        let targetSize = CGSize(width: 900 * scale, height: 1200 * scale)
+        requestID = PHImageManager.default().requestImage(for: asset, targetSize: targetSize, contentMode: .aspectFit, options: options) { result, info in
+            let cancelled = (info?[PHImageCancelledKey] as? Bool) == true
+            let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) == true
+            Task { @MainActor in
+                guard !cancelled else { return }
+                if let result {
+                    image = result
+                    didFail = false
+                    if !degraded { requestID = nil }
+                } else if !degraded {
+                    didFail = true
+                    requestID = nil
+                }
+            }
+        }
+    }
+
+    private func cancelRequest() {
+        if let requestID {
+            PHImageManager.default().cancelImageRequest(requestID)
+            self.requestID = nil
+        }
+    }
+}
+
+private struct VideoPreviewSheetView: View {
+    let video: VideoCleanupItem
+    let isSelected: Bool
+    let compressedSizeMB: Int
+    let savingsMB: Int
+    let compressionLevel: VideoCompressionLevel
+    let onToggleSelection: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var player: AVPlayer?
+    @State private var requestID: PHImageRequestID?
+    @State private var didFail: Bool = false
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [AppPalette.secondaryBackground, AppPalette.background, .black], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
+
+            ScrollView {
+                VStack(spacing: 18) {
+                    videoPlayerCard
+
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(video.displayTitle)
+                                    .font(.system(.title2, weight: .black).width(.compressed))
+                                    .foregroundStyle(AppPalette.primaryText)
+                                Text(video.cleanupAction)
+                                    .font(.subheadline.weight(.black))
+                                    .foregroundStyle(AppPalette.acid)
+                            }
+                            Spacer()
+                            Button("Close") { dismiss() }
+                                .font(.headline.weight(.black))
+                                .foregroundStyle(AppPalette.acid)
+                        }
+
+                        VStack(alignment: .leading, spacing: 9) {
+                            metadataLine("Duration", value: video.durationText)
+                            metadataLine("Recorded", value: "\(video.recordedDateText) at \(video.recordedTimeText)")
+                            metadataLine("Location", value: video.locationText)
+                            metadataLine("Size", value: video.originalSizeMB.storageFormatted)
+                            metadataLine("Compressed size", value: compressedSizeMB.storageFormatted)
+                            metadataLine("Estimated savings", value: savingsMB.storageFormatted)
+                            metadataLine("Resolution", value: video.resolutionLabel)
+                            metadataLine("Frame rate", value: video.frameRateLabel)
+                            metadataLine("File type", value: video.fileTypeLabel)
+                            metadataLine("Compression", value: compressionLevel.rawValue)
+                        }
+
+                        if !video.badges.isEmpty {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], spacing: 8) {
+                                ForEach(video.badges, id: \.self) { badge in
+                                    Text(badge)
+                                        .font(.caption2.weight(.black))
+                                        .foregroundStyle(AppPalette.primaryText)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 7)
+                                        .background(AppPalette.background.opacity(0.72), in: .capsule)
+                                        .overlay { Capsule().stroke(AppPalette.border.opacity(0.50), lineWidth: 1) }
+                                }
+                            }
+                        }
+
+                        if !video.isProtected {
+                            Button {
+                                onToggleSelection()
+                            } label: {
+                                Label(isSelected ? "Deselect Video" : "Select for Compression", systemImage: isSelected ? "checkmark.circle.fill" : "circle")
+                                    .font(.headline.weight(.black))
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 56)
+                                    .foregroundStyle(isSelected ? AppPalette.ink : AppPalette.primaryText)
+                                    .background(isSelected ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.elevatedBase, AppPalette.cardBase], startPoint: .topLeading, endPoint: .bottomTrailing), in: .rect(cornerRadius: 28, style: .continuous))
+                                    .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(isSelected ? AppPalette.primaryText.opacity(0.20) : AppPalette.border.opacity(0.70), lineWidth: 1) }
+                            }
+                            .buttonStyle(PremiumPressButtonStyle())
+                        }
+                    }
+                    .padding(18)
+                    .memoryCard(cornerRadius: 28)
+                }
+                .padding(20)
+            }
+        }
+        .task { loadPlayer() }
+        .onDisappear {
+            player?.pause()
+            cancelRequest()
+        }
+    }
+
+    private var videoPlayerCard: some View {
+        Color.black.opacity(0.76)
+            .frame(maxWidth: .infinity)
+            .frame(height: 360)
+            .overlay {
+                if let player {
+                    VideoPlayer(player: player)
+                        .clipShape(.rect(cornerRadius: 30, style: .continuous))
+                } else if didFail {
+                    VStack(spacing: 12) {
+                        Image(systemName: "video.badge.exclamationmark")
+                            .font(.system(size: 42, weight: .black))
+                            .foregroundStyle(AppPalette.acid)
+                        Text("Video unavailable")
+                            .font(.headline.weight(.black))
+                            .foregroundStyle(AppPalette.primaryText)
+                        Button("Tap to reload") {
+                            didFail = false
+                            loadPlayer()
+                        }
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.acid)
+                    }
+                } else {
+                    VStack(spacing: 12) {
+                        Image(systemName: "play.rectangle.fill")
+                            .font(.system(size: 42, weight: .black))
+                            .foregroundStyle(AppPalette.acid)
+                        Text("Loading video preview")
+                            .font(.headline.weight(.black))
+                            .foregroundStyle(AppPalette.primaryText)
+                    }
+                }
+            }
+            .clipShape(.rect(cornerRadius: 30, style: .continuous))
+            .loadingShimmer(isActive: player == nil && !didFail)
+            .overlay { RoundedRectangle(cornerRadius: 30, style: .continuous).stroke(AppPalette.border.opacity(0.62), lineWidth: 1) }
+    }
+
+    private func metadataLine(_ label: String, value: String) -> some View {
+        HStack(alignment: .top) {
+            Text(label)
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.secondaryText)
+            Spacer(minLength: 14)
+            Text(value.isEmpty ? "Not available" : value)
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.primaryText)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    private func loadPlayer() {
+        guard requestID == nil else { return }
+        let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [video.assetIdentifier], options: nil)
+        guard let asset = fetchResult.firstObject else {
+            didFail = true
+            return
+        }
+        let options = PHVideoRequestOptions()
+        options.deliveryMode = .automatic
+        options.isNetworkAccessAllowed = true
+        requestID = PHImageManager.default().requestPlayerItem(forVideo: asset, options: options) { item, _ in
+            Task { @MainActor in
+                if let item {
+                    let avPlayer = AVPlayer(playerItem: item)
+                    avPlayer.isMuted = true
+                    player = avPlayer
+                    didFail = false
+                    requestID = nil
+                } else {
+                    didFail = true
+                    requestID = nil
+                }
+            }
+        }
+    }
+
+    private func cancelRequest() {
+        if let requestID {
+            PHImageManager.default().cancelImageRequest(requestID)
             self.requestID = nil
         }
     }

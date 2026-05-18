@@ -11,6 +11,10 @@ nonisolated struct VideoCleanupItem: Identifiable, Hashable, Sendable {
     let resolutionLabel: String
     let frameRateLabel: String
     let createdAtText: String
+    let recordedDateText: String
+    let recordedTimeText: String
+    let locationText: String
+    let fileTypeLabel: String
     let isSelectedByDefault: Bool
     let isFavorite: Bool
     let isProtected: Bool
