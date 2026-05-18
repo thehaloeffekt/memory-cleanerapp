@@ -57,13 +57,8 @@ struct CleanerClusterCardView: View, Equatable {
     }
 
     private var headerStack: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(cluster.title)
-                .font(.system(.title3, weight: .black).width(.condensed))
-                .foregroundStyle(AppPalette.primaryText)
-                .lineLimit(2)
-                .minimumScaleFactor(0.86)
-                .fixedSize(horizontal: false, vertical: true)
+        HStack(alignment: .center, spacing: 9) {
+            titlePill
 
             if isReviewed {
                 Image(systemName: "checkmark.seal.fill")
@@ -73,6 +68,23 @@ struct CleanerClusterCardView: View, Equatable {
                     .accessibilityLabel("Reviewed")
             }
         }
+    }
+
+    private var titlePill: some View {
+        Text(reviewTitle)
+            .font(.system(.subheadline, weight: .black).width(.condensed))
+            .foregroundStyle(AppPalette.ink)
+            .lineLimit(1)
+            .minimumScaleFactor(0.84)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 7)
+            .background(AppPalette.actionGradient, in: .capsule)
+            .overlay {
+                Capsule()
+                    .stroke(Color.white.opacity(0.16), lineWidth: 1)
+            }
+            .shadow(color: AppPalette.acid.opacity(0.26), radius: 12, y: 6)
+            .accessibilityLabel(reviewTitle)
     }
 
     private var statStack: some View {
@@ -201,12 +213,29 @@ struct CleanerClusterCardView: View, Equatable {
     }
 
     private var accessibilitySummary: String {
-        metricLines.reduce("Review \(cluster.title)") { partial, metric in
+        metricLines.reduce("Review \(reviewTitle)") { partial, metric in
             var line = ", \(metric.label) \(metric.value)"
             if let detail = metric.detail {
                 line += " \(detail)"
             }
             return partial + line
+        }
+    }
+
+    private var reviewTitle: String {
+        switch cluster.kind {
+        case .duplicates:
+            "Exact Duplicates"
+        case .similar:
+            "Similar Shots"
+        case .screenshots:
+            "Screenshot Pileup"
+        case .blurry:
+            "Blurry Photos"
+        case .videos:
+            "Large Videos"
+        case .contacts:
+            "Duplicate Contacts"
         }
     }
 
