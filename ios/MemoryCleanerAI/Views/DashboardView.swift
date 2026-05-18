@@ -11,8 +11,12 @@ struct DashboardView: View {
                 permissionStatusSection
                 cacheStatusCard
                 quickStats
-                prioritySection
-                privacyNote
+                smartNextStepCard
+                scanStatusCard
+                safetyCard
+                storageHealthCard
+                refreshInsightCard
+                quickActionsRow
             }
             .padding(.horizontal, horizontalPadding)
             .padding(.top, 8)
@@ -188,46 +192,165 @@ struct DashboardView: View {
         }
     }
 
-    private var prioritySection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("AI Cleanup Plan")
-                        .font(.system(.title3, weight: .black).width(.compressed))
-                        .foregroundStyle(AppPalette.primaryText)
-                    Text("Biggest wins first, nothing deleted automatically")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(AppPalette.mutedText)
-                }
-                Spacer()
-                Button {
-                    withAnimation(.snappy) {
-                        viewModel.selectTab(.review)
+    private var smartNextStepCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            commandCenterHeader(
+                icon: "sparkles.rectangle.stack.fill",
+                title: "Smart Next Step",
+                subtitle: smartNextStepMessage
+            )
+
+            Button {
+                openRecommendedReview()
+            } label: {
+                Label(smartNextStepButtonTitle, systemImage: "arrow.right.circle.fill")
+                    .font(.headline.weight(.black))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .foregroundStyle(AppPalette.ink)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 26, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 26, style: .continuous)
+                            .stroke(AppPalette.primaryText.opacity(0.22), lineWidth: 1)
                     }
-                } label: {
-                    Text("See all")
-                        .font(.caption.weight(.black))
-                        .foregroundStyle(AppPalette.acid)
-                        .frame(minHeight: 44)
-                        .padding(.horizontal, 14)
-                        .background(AppPalette.elevatedBase.opacity(0.70), in: .capsule)
-                        .overlay {
-                            Capsule().stroke(AppPalette.brightStroke.opacity(0.75), lineWidth: 1)
-                        }
+                    .shadow(color: AppPalette.acid.opacity(0.28), radius: 18, y: 10)
+            }
+            .buttonStyle(PremiumPressButtonStyle())
+        }
+        .padding(18)
+        .background(alignment: .topTrailing) {
+            Circle()
+                .fill(AppPalette.acid.opacity(0.18))
+                .frame(width: 130, height: 130)
+                .blur(radius: 30)
+                .offset(x: 48, y: -52)
+        }
+        .memoryCard(cornerRadius: 30)
+    }
+
+    private var scanStatusCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            commandCenterHeader(
+                icon: viewModel.isScanning ? "waveform.path.ecg" : "checkmark.seal.fill",
+                title: "Scan Status",
+                subtitle: scanStatusSummary
+            )
+
+            VStack(spacing: 10) {
+                statusLine(label: "Last scanned", value: lastScannedText)
+                statusLine(label: "Library", value: libraryConnectionText)
+                statusLine(label: "Status", value: viewModel.isScanning ? "Scanning in background" : "Recommendations ready")
+                if viewModel.isScanning {
+                    statusLine(label: "Now", value: viewModel.scanProgressDetail)
+                    AnimatedScanLineView(height: 7)
                 }
-                .buttonStyle(PremiumPressButtonStyle())
+            }
+        }
+        .padding(18)
+        .memoryCard(cornerRadius: 30)
+    }
+
+    private var safetyCard: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: "shield.lefthalf.filled.badge.checkmark")
+                .font(.title3.weight(.black))
+                .foregroundStyle(AppPalette.ink)
+                .frame(width: 48, height: 48)
+                .background(AppPalette.actionGradient, in: .rect(cornerRadius: 17, style: .continuous))
+                .shadow(color: AppPalette.acid.opacity(0.24), radius: 14, y: 8)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Safe Review Only")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                Text("Nothing is deleted automatically. Memory Cleaner AI only prepares cleanup recommendations. You review and confirm everything before anything is removed.")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineSpacing(2)
+            }
+        }
+        .padding(18)
+        .memoryCard(cornerRadius: 30)
+    }
+
+    private var storageHealthCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 14) {
+                Image(systemName: storageHealthIcon)
+                    .font(.title3.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+                    .frame(width: 46, height: 46)
+                    .background(AppPalette.elevatedBase.opacity(0.76), in: .rect(cornerRadius: 16, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(AppPalette.brightStroke.opacity(0.65), lineWidth: 1)
+                    }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Storage Health")
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Text(storageHealthStatus)
+                        .font(.system(.title3, weight: .black).width(.compressed))
+                        .foregroundStyle(AppPalette.acid)
+                    Text(storageHealthDetail)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AppPalette.mutedText)
+                        .lineSpacing(2)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(18)
+        .memoryCard(cornerRadius: 30)
+    }
+
+    private var refreshInsightCard: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: "clock.arrow.2.circlepath")
+                .font(.title3.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+                .frame(width: 46, height: 46)
+                .background(AppPalette.elevatedBase.opacity(0.72), in: .rect(cornerRadius: 16, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(AppPalette.brightStroke.opacity(0.60), lineWidth: 1)
+                }
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("New Since Last Scan")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                Text(refreshInsightText)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineSpacing(2)
+            }
+        }
+        .padding(18)
+        .memoryCard(cornerRadius: 30)
+    }
+
+    private var quickActionsRow: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 12)], spacing: 12) {
+            quickActionButton(title: "Scan Again", icon: "arrow.clockwise.circle.fill") {
+                Task { await viewModel.startSmartScan() }
+            }
+            .disabled(viewModel.isScanning)
+
+            quickActionButton(title: "Go to Review", icon: "checklist.checked") {
+                withAnimation(.snappy) {
+                    viewModel.selectTab(.review)
+                }
             }
 
-            if viewModel.isScanning {
-                SectionLoadingCardView(title: "Building AI cleanup plan", rowCount: 3, showsHeader: false, showsMetricPills: false)
-            } else {
-                ForEach(Array(viewModel.clusters.prefix(3).enumerated()), id: \.element.id) { index, cluster in
-                    CleanerClusterCardView(cluster: cluster, isReviewed: viewModel.reviewedClusterIDs.contains(cluster.id)) {
-                        viewModel.openReview(cluster)
-                    }
-                    .equatable()
-                    .contentReveal(delay: min(0.08, Double(index) * 0.025))
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            quickActionButton(title: "Permissions", icon: "person.crop.circle.badge.questionmark") {
+                handlePermissionsQuickAction()
+            }
+
+            quickActionButton(title: "View Privacy", icon: "lock.shield.fill") {
+                withAnimation(.snappy) {
+                    viewModel.selectTab(.protect)
                 }
             }
         }
@@ -364,6 +487,219 @@ struct DashboardView: View {
         if viewModel.phase == .ready { return "Scan Again" }
         if viewModel.phase == .cleaned { return "Rescan Library" }
         return "Start Smart Scan"
+    }
+
+    private var recommendedCluster: CleanerCluster? {
+        viewModel.clusters
+            .filter { !viewModel.reviewedClusterIDs.contains($0.id) }
+            .filter { $0.itemCount > 0 || $0.reclaimableMB > 0 || $0.kind == .contacts }
+            .max { lhs, rhs in
+                recommendationScore(for: lhs) < recommendationScore(for: rhs)
+            }
+    }
+
+    private var smartNextStepMessage: String {
+        guard !viewModel.isScanning else {
+            return "Scanning in background. Review will be ready as recommendations finish."
+        }
+        guard let recommendedCluster else {
+            return "Your scan results are ready. Open Review anytime to inspect every recommendation."
+        }
+
+        switch recommendedCluster.kind {
+        case .duplicates:
+            return "Review Exact Duplicates first — this is the safest cleanup opportunity."
+        case .similar:
+            return "Review Similar Photos first — this has your highest potential savings."
+        case .screenshots:
+            return "Review Screenshot Pileup first — old captures and confirmations are ready to inspect."
+        case .blurry:
+            return "Review Blurry Photos first — low-quality shots are queued for manual approval."
+        case .videos:
+            return "Review Large Videos first — this is the biggest storage win available now."
+        case .contacts:
+            return "Review Duplicate Contacts — no storage impact, but it can organize your phone quickly."
+        }
+    }
+
+    private var smartNextStepButtonTitle: String {
+        recommendedCluster == nil || viewModel.isScanning ? "Go to Review" : "Review Recommended"
+    }
+
+    private var scanStatusSummary: String {
+        if viewModel.isScanning { return "Preparing recommendations while you stay in control." }
+        if viewModel.isUsingCachedResults { return "Cached results are available and can be refreshed anytime." }
+        return "Recommendations are ready for safe review."
+    }
+
+    private var lastScannedText: String {
+        guard let lastScanDate = viewModel.lastScanDate else { return "Not yet scanned" }
+        return lastScanDate.formatted(.relative(presentation: .named)) + " at " + lastScanDate.formatted(date: .omitted, time: .shortened)
+    }
+
+    private var libraryConnectionText: String {
+        switch (viewModel.access.canRead, viewModel.contactAccess.canRead, viewModel.access) {
+        case (true, true, .authorized):
+            return "Photos, videos, and contacts connected"
+        case (true, true, .limited):
+            return "Limited photo access, contacts connected"
+        case (true, false, .limited):
+            return "Limited photo access"
+        case (true, false, _):
+            return "Photos and videos connected"
+        case (false, true, _):
+            return "Contacts connected"
+        default:
+            return "Permissions needed"
+        }
+    }
+
+    private var storageHealthStatus: String {
+        switch viewModel.totalReclaimableMB {
+        case 0..<500:
+            return "Excellent"
+        case 500..<2500:
+            return "Good"
+        case 2500..<10000:
+            return "Needs Attention"
+        default:
+            return "Heavy Cleanup Recommended"
+        }
+    }
+
+    private var storageHealthIcon: String {
+        switch viewModel.totalReclaimableMB {
+        case 0..<500:
+            return "checkmark.seal.fill"
+        case 500..<2500:
+            return "gauge.with.dots.needle.33percent"
+        case 2500..<10000:
+            return "gauge.with.dots.needle.67percent"
+        default:
+            return "externaldrive.fill.badge.exclamationmark"
+        }
+    }
+
+    private var storageHealthDetail: String {
+        if viewModel.totalReclaimableMB <= 0 {
+            return "No major cleanup opportunities are currently waiting for review."
+        }
+        return "\(viewModel.totalReclaimableMB.storageFormatted) is available for review across \(viewModel.totalIssueCount.compactCountFormatted) detected items."
+    }
+
+    private var refreshInsightText: String {
+        if viewModel.isScanning {
+            return "Scanning now. New recommendations will appear in Review as soon as the refresh completes."
+        }
+        if viewModel.lastScanDate == nil {
+            return "Run your first scan to create a fresh cleanup plan for photos, videos, and contacts."
+        }
+        return "Your scan results are ready. Scan again anytime to refresh your cleanup plan with newly added photos and videos."
+    }
+
+    private func commandCenterHeader(icon: String, title: String, subtitle: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon)
+                .font(.title3.weight(.black))
+                .foregroundStyle(AppPalette.ink)
+                .frame(width: 48, height: 48)
+                .background(AppPalette.actionGradient, in: .rect(cornerRadius: 17, style: .continuous))
+                .shadow(color: AppPalette.acid.opacity(0.24), radius: 14, y: 8)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title)
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                Text(subtitle)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineSpacing(2)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func statusLine(label: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(label)
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.mutedText)
+            Spacer(minLength: 12)
+            Text(value)
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.primaryText)
+                .multilineTextAlignment(.trailing)
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .background(AppPalette.elevatedBase.opacity(0.58), in: .rect(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(AppPalette.border.opacity(0.48), lineWidth: 1)
+        }
+    }
+
+    private func quickActionButton(title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+                    .frame(width: 34, height: 34)
+                    .background(AppPalette.elevatedBase.opacity(0.74), in: .circle)
+                    .overlay { Circle().stroke(AppPalette.brightStroke.opacity(0.55), lineWidth: 1) }
+                Text(title)
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 86)
+            .padding(.vertical, 10)
+            .memoryCard(cornerRadius: 24)
+        }
+        .buttonStyle(PremiumPressButtonStyle())
+    }
+
+    private func recommendationScore(for cluster: CleanerCluster) -> Double {
+        let safetyBoost: Double
+        switch cluster.kind {
+        case .duplicates:
+            safetyBoost = 1_400
+        case .videos:
+            safetyBoost = 1_200
+        case .similar:
+            safetyBoost = 1_000
+        case .screenshots:
+            safetyBoost = 760
+        case .blurry:
+            safetyBoost = 680
+        case .contacts:
+            safetyBoost = cluster.itemCount > 0 ? 520 : 0
+        }
+
+        return safetyBoost + (Double(cluster.reclaimableMB) * 0.35) + (Double(cluster.itemCount) * 0.8) + (cluster.confidence * 220)
+    }
+
+    private func openRecommendedReview() {
+        if viewModel.isScanning || recommendedCluster == nil {
+            withAnimation(.snappy) {
+                viewModel.selectTab(.review)
+            }
+            return
+        }
+
+        guard let recommendedCluster else { return }
+        viewModel.openReview(recommendedCluster)
+    }
+
+    private func handlePermissionsQuickAction() {
+        if viewModel.access == .notDetermined || viewModel.contactAccess == .notDetermined {
+            Task { await viewModel.startSmartScan() }
+            return
+        }
+        openSettings()
     }
 
     private func permissionCard(icon: String, title: String, message: String, buttonTitle: String, action: @escaping () -> Void) -> some View {
