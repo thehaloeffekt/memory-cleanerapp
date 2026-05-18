@@ -120,7 +120,9 @@ nonisolated enum PhotoLibraryService {
                     primaryBadge: tile.primaryBadge,
                     confidenceLabel: tile.confidenceLabel,
                     creationTime: tile.creationTime,
-                    hasLocation: tile.hasLocation
+                    hasLocation: tile.hasLocation,
+                    locationLatitude: tile.locationLatitude,
+                    locationLongitude: tile.locationLongitude
                 )
             }
 
@@ -488,7 +490,9 @@ nonisolated enum PhotoLibraryService {
                 isLowerQuality: !info.isScreenshot,
                 primaryBadge: info.isFavorite ? "Favorite — Keep" : badge,
                 creationTime: info.creationTime,
-                hasLocation: info.hasLocation
+                hasLocation: info.hasLocation,
+                locationLatitude: info.locationLatitude,
+                locationLongitude: info.locationLongitude
             )
         }
         let reclaimableMB = tiles
@@ -540,7 +544,9 @@ nonisolated enum PhotoLibraryService {
                     primaryBadge: category.primaryBadge(isKeeper: isKeeper, isFavorite: info.isFavorite),
                     confidenceLabel: category.confidenceLabel(for: uniqueMembers),
                     creationTime: info.creationTime,
-                    hasLocation: info.hasLocation
+                    hasLocation: info.hasLocation,
+                    locationLatitude: info.locationLatitude,
+                    locationLongitude: info.locationLongitude
                 )
             }
             let reclaimableMB = tiles
@@ -959,6 +965,8 @@ nonisolated private struct PhotoAssetInfo: Sendable, Hashable {
     let visualHash: UInt64?
     let focusScore: Double?
     let hasLocation: Bool
+    let locationLatitude: Double?
+    let locationLongitude: Double?
 
     init(asset: PHAsset, sourceIndex: Int, visualHash: UInt64?, focusScore: Double?) {
         let creationDate = asset.creationDate ?? .distantPast
@@ -978,6 +986,8 @@ nonisolated private struct PhotoAssetInfo: Sendable, Hashable {
         self.visualHash = visualHash
         self.focusScore = focusScore
         self.hasLocation = asset.location != nil
+        self.locationLatitude = asset.location?.coordinate.latitude
+        self.locationLongitude = asset.location?.coordinate.longitude
     }
 
     var estimatedSizeMB: Int {

@@ -172,7 +172,12 @@ final class CleanerViewModel {
                 createdAtText: record.compressedDate.formatted(date: .abbreviated, time: .omitted),
                 recordedDateText: record.originalRecordedDateText,
                 recordedTimeText: "Compressed copy",
-                locationText: record.statusText,
+                locationText: "Not available",
+                locationShortText: "Not available",
+                locationSortKey: "~Location Not Available",
+                rawCoordinatesText: nil,
+                locationLatitude: nil,
+                locationLongitude: nil,
                 fileTypeLabel: "Compressed Video",
                 isSelectedByDefault: false,
                 isFavorite: false,
@@ -204,7 +209,11 @@ final class CleanerViewModel {
                     isScreenshot: false,
                     isEdited: false,
                     isLowerQuality: false,
-                    primaryBadge: video.cleanupAction
+                    primaryBadge: video.cleanupAction,
+                    creationTime: video.creationTime,
+                    hasLocation: video.hasLocation,
+                    locationLatitude: video.locationLatitude,
+                    locationLongitude: video.locationLongitude
                 )
             },
             videoGroups: [

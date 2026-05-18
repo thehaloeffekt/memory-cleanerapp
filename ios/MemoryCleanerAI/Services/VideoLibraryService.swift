@@ -73,7 +73,11 @@ nonisolated enum VideoLibraryService {
                     isScreenshot: false,
                     isEdited: video.badges.contains("Edited"),
                     isLowerQuality: false,
-                    primaryBadge: video.cleanupAction
+                    primaryBadge: video.cleanupAction,
+                    creationTime: video.creationTime,
+                    hasLocation: video.hasLocation,
+                    locationLatitude: video.locationLatitude,
+                    locationLongitude: video.locationLongitude
                 )
             }
         }.prefix(5))
@@ -257,6 +261,11 @@ nonisolated enum VideoLibraryService {
             recordedDateText: info.recordedDateText,
             recordedTimeText: info.recordedTimeText,
             locationText: info.locationText,
+            locationShortText: info.locationShortText,
+            locationSortKey: info.locationSortKey,
+            rawCoordinatesText: info.rawCoordinatesText,
+            locationLatitude: info.locationLatitude,
+            locationLongitude: info.locationLongitude,
             fileTypeLabel: info.fileTypeLabel,
             isSelectedByDefault: isSelected,
             isFavorite: info.isFavorite,
@@ -502,7 +511,19 @@ nonisolated private struct VideoAssetInfo: Hashable, Sendable {
     }
 
     var locationText: String {
-        guard let locationLatitude, let locationLongitude else { return "Not available" }
+        hasLocation ? "Loading…" : "Not available"
+    }
+
+    var locationShortText: String {
+        hasLocation ? "Loading…" : "Not available"
+    }
+
+    var locationSortKey: String {
+        hasLocation ? "Location Loading" : "~Location Not Available"
+    }
+
+    var rawCoordinatesText: String? {
+        guard let locationLatitude, let locationLongitude else { return nil }
         return String(format: "%.4f, %.4f", locationLatitude, locationLongitude)
     }
 

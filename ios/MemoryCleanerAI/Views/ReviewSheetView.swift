@@ -1612,7 +1612,9 @@ struct ReviewSheetView: View {
         case .sizeSmallest:
             return lhs.reclaimableMB == rhs.reclaimableMB ? lhs.tiles.count < rhs.tiles.count : lhs.reclaimableMB < rhs.reclaimableMB
         case .location:
-            return locationScore(lhs.tiles) == locationScore(rhs.tiles) ? lhs.reclaimableMB > rhs.reclaimableMB : locationScore(lhs.tiles) > locationScore(rhs.tiles)
+            let lhsLocation = locationSortKey(for: lhs)
+            let rhsLocation = locationSortKey(for: rhs)
+            return lhsLocation == rhsLocation ? lhs.reclaimableMB > rhs.reclaimableMB : lhsLocation.localizedStandardCompare(rhsLocation) == .orderedAscending
         case .selectedFirst:
             return selectedPhotoCount(lhs) == selectedPhotoCount(rhs) ? lhs.reclaimableMB > rhs.reclaimableMB : selectedPhotoCount(lhs) > selectedPhotoCount(rhs)
         case .keepRecommendationsFirst:
@@ -1651,7 +1653,9 @@ struct ReviewSheetView: View {
         case .sizeSmallest:
             return lhs.estimatedSizeMB == rhs.estimatedSizeMB ? lhs.qualityScore > rhs.qualityScore : lhs.estimatedSizeMB < rhs.estimatedSizeMB
         case .location:
-            return lhs.hasLocation == rhs.hasLocation ? lhs.creationTime > rhs.creationTime : lhs.hasLocation && !rhs.hasLocation
+            let lhsLocation = locationSortKey(for: lhs)
+            let rhsLocation = locationSortKey(for: rhs)
+            return lhsLocation == rhsLocation ? lhs.creationTime > rhs.creationTime : lhsLocation.localizedStandardCompare(rhsLocation) == .orderedAscending
         case .selectedFirst:
             return selectedTileIDs.contains(lhs.id) == selectedTileIDs.contains(rhs.id) ? lhs.estimatedSizeMB > rhs.estimatedSizeMB : selectedTileIDs.contains(lhs.id) && !selectedTileIDs.contains(rhs.id)
         case .keepRecommendationsFirst:
@@ -1692,7 +1696,9 @@ struct ReviewSheetView: View {
         case .durationShortest:
             return minVideoDuration(lhs) < minVideoDuration(rhs)
         case .location:
-            return locationScore(lhs.videos) == locationScore(rhs.videos) ? videoOriginalSize(lhs) > videoOriginalSize(rhs) : locationScore(lhs.videos) > locationScore(rhs.videos)
+            let lhsLocation = locationSortKey(for: lhs)
+            let rhsLocation = locationSortKey(for: rhs)
+            return lhsLocation == rhsLocation ? videoOriginalSize(lhs) > videoOriginalSize(rhs) : lhsLocation.localizedStandardCompare(rhsLocation) == .orderedAscending
         case .resolution:
             return maxVideoResolution(lhs) == maxVideoResolution(rhs) ? videoOriginalSize(lhs) > videoOriginalSize(rhs) : maxVideoResolution(lhs) > maxVideoResolution(rhs)
         case .compressionSavingsHighest:
@@ -1723,7 +1729,9 @@ struct ReviewSheetView: View {
         case .durationShortest:
             return lhs.durationSeconds < rhs.durationSeconds
         case .location:
-            return lhs.hasLocation == rhs.hasLocation ? lhs.creationTime > rhs.creationTime : lhs.hasLocation && !rhs.hasLocation
+            let lhsLocation = locationSortKey(for: lhs)
+            let rhsLocation = locationSortKey(for: rhs)
+            return lhsLocation == rhsLocation ? lhs.creationTime > rhs.creationTime : lhsLocation.localizedStandardCompare(rhsLocation) == .orderedAscending
         case .resolution:
             return lhs.resolutionSortRank == rhs.resolutionSortRank ? lhs.originalSizeMB > rhs.originalSizeMB : lhs.resolutionSortRank > rhs.resolutionSortRank
         case .compressionSavingsHighest:
@@ -1813,6 +1821,16 @@ struct ReviewSheetView: View {
     private func selectedPhotoCount(_ group: CleanerPhotoGroup) -> Int { group.tiles.filter { selectedTileIDs.contains($0.id) }.count }
     private func favoritePhotoCount(_ group: CleanerPhotoGroup) -> Int { group.tiles.filter(\.isFavorite).count }
     private func locationScore(_ tiles: [PhotoTile]) -> Int { tiles.filter(\.hasLocation).count }
+    private func locationSortKey(for group: CleanerPhotoGroup) -> String {
+        group.tiles.map(locationSortKey(for:)).min() ?? "~Location Not Available"
+    }
+    private func locationSortKey(for tile: PhotoTile) -> String {
+        guard tile.hasLocation else { return "~Location Not Available" }
+        if let readableLocation = MediaLocationService.cachedLocation(latitude: tile.locationLatitude, longitude: tile.locationLongitude) {
+            return readableLocation.sortKey
+        }
+        return "Location Loading"
+    }
     private func confidenceRank(_ tile: PhotoTile) -> Int {
         switch tile.confidenceLabel {
         case "Extremely High Confidence Match": 4
@@ -1854,6 +1872,16 @@ struct ReviewSheetView: View {
     private func selectedVideoCount(_ group: VideoCleanupGroup) -> Int { group.videos.filter { selectedVideoIDs.contains($0.id) }.count }
     private func screenRecordingCount(_ group: VideoCleanupGroup) -> Int { group.videos.filter { $0.badges.contains("Screen Recording") }.count }
     private func locationScore(_ videos: [VideoCleanupItem]) -> Int { videos.filter(\.hasLocation).count }
+    private func locationSortKey(for group: VideoCleanupGroup) -> String {
+        group.videos.map(locationSortKey(for:)).min() ?? "~Location Not Available"
+    }
+    private func locationSortKey(for video: VideoCleanupItem) -> String {
+        guard video.hasLocation else { return "~Location Not Available" }
+        if let readableLocation = MediaLocationService.cachedLocation(latitude: video.locationLatitude, longitude: video.locationLongitude) {
+            return readableLocation.sortKey
+        }
+        return video.locationSortKey
+    }
     private func primaryContactName(_ group: ContactCleanupGroup) -> String { group.contacts.first(where: \.isKeeper)?.displayName ?? group.contacts.first?.displayName ?? group.title }
     private func selectedContactCount(_ group: ContactCleanupGroup) -> Int { group.contacts.filter { selectedContactIDs.contains($0.id) }.count }
     private func contactCompletenessScore(_ group: ContactCleanupGroup) -> Int { group.contacts.map(\.qualityScore).max() ?? 0 }
@@ -3052,6 +3080,7 @@ private struct VideoCleanupRowView: View {
     @State private var thumbnail: UIImage?
     @State private var requestID: PHImageRequestID?
     @State private var didFailThumbnail: Bool = false
+    @State private var readableLocationText: String = "Loading…"
 
     var body: some View {
         HStack(spacing: 12) {
@@ -3099,7 +3128,7 @@ private struct VideoCleanupRowView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Label("Recorded: \(video.recordedDateText) at \(video.recordedTimeText)", systemImage: "calendar")
-                    Label("Location: \(video.locationText)", systemImage: "location.fill")
+                    Label("Location: \(readableLocationText)", systemImage: "location.fill")
                     Label("File: \(video.fileTypeLabel)", systemImage: "doc.fill")
                 }
                 .font(.caption2.weight(.semibold))
@@ -3131,6 +3160,7 @@ private struct VideoCleanupRowView: View {
         .animation(.snappy(duration: 0.18), value: isSelected)
         .animation(.snappy(duration: 0.22), value: thumbnail)
         .onAppear(perform: loadThumbnail)
+        .task(id: video.id) { await resolveReadableLocation() }
         .onDisappear(perform: cancelThumbnailRequest)
     }
 
@@ -3226,6 +3256,19 @@ private struct VideoCleanupRowView: View {
             .overlay { Capsule().stroke(AppPalette.border.opacity(0.48), lineWidth: 1) }
     }
 
+    private func resolveReadableLocation() async {
+        guard video.hasLocation else {
+            readableLocationText = "Not available"
+            return
+        }
+        readableLocationText = "Loading…"
+        if let readableLocation = await MediaLocationService.resolveLocation(latitude: video.locationLatitude, longitude: video.locationLongitude) {
+            readableLocationText = readableLocation.shortName
+        } else {
+            readableLocationText = "Unknown location"
+        }
+    }
+
     private func loadThumbnail() {
         guard thumbnail == nil, requestID == nil else { return }
 
@@ -3310,6 +3353,7 @@ private struct PhotoReviewTileView: View {
     @State private var failureTitle: String = "Photo unavailable"
     @State private var failureMessage: String = "Tap to retry"
     @State private var isPermissionFailure: Bool = false
+    @State private var readableLocationText: String = "Loading…"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -3346,6 +3390,7 @@ private struct PhotoReviewTileView: View {
         .animation(.snappy(duration: 0.18), value: isSelected)
         .animation(.snappy(duration: 0.22), value: thumbnail)
         .onAppear(perform: loadThumbnail)
+        .task(id: tile.id) { await resolveReadableLocation() }
         .onDisappear(perform: cancelThumbnailRequest)
         .onChange(of: tile.assetIdentifier) { _, _ in
             resetLoadingState()
@@ -3455,6 +3500,10 @@ private struct PhotoReviewTileView: View {
                     Text("•")
                     Text(dateText)
                 }
+                if shouldShowLocationInCard {
+                    Text("•")
+                    Text(readableLocationText)
+                }
             }
             .font(.caption2.weight(.black))
             .foregroundStyle(AppPalette.secondaryText)
@@ -3488,6 +3537,23 @@ private struct PhotoReviewTileView: View {
     private var dateText: String? {
         guard tile.creationTime > 0 else { return nil }
         return Date(timeIntervalSince1970: tile.creationTime).formatted(.dateTime.month(.abbreviated).day().year())
+    }
+
+    private var shouldShowLocationInCard: Bool {
+        tile.hasLocation || readableLocationText == "Unknown location"
+    }
+
+    private func resolveReadableLocation() async {
+        guard tile.hasLocation else {
+            readableLocationText = "Not available"
+            return
+        }
+        readableLocationText = "Loading…"
+        if let readableLocation = await MediaLocationService.resolveLocation(latitude: tile.locationLatitude, longitude: tile.locationLongitude) {
+            readableLocationText = readableLocation.shortName
+        } else {
+            readableLocationText = "Unknown location"
+        }
     }
 
     private var loadingArtwork: some View {
@@ -3675,6 +3741,8 @@ private struct PhotoPreviewSheetView: View {
     @State private var failureMessage: String = "Tap to retry"
     @State private var isPermissionFailure: Bool = false
     @State private var isShowingBestResultDeleteConfirmation: Bool = false
+    @State private var readableLocationText: String = "Loading…"
+    @State private var rawCoordinatesText: String?
 
     private var tile: PhotoTile { context.tile }
 
@@ -3713,7 +3781,8 @@ private struct PhotoPreviewSheetView: View {
                             if let confidenceLabel = tile.confidenceLabel { metadataLine("Confidence", value: confidenceLabel) }
                             metadataLine("Estimated size", value: tile.estimatedSizeMB.storageFormatted)
                             metadataLine("Recorded", value: dateText)
-                            metadataLine("Location", value: tile.hasLocation ? "Available" : "Not available")
+                            metadataLine("Location", value: readableLocationText)
+                            if let rawCoordinatesText { metadataLine("GPS coordinates", value: rawCoordinatesText) }
                             if let groupTitle = context.groupTitle { metadataLine("Group", value: groupTitle) }
                             if tile.isFavorite { metadataLine("Protection", value: "Favorite — Keep") }
                         }
@@ -3727,6 +3796,7 @@ private struct PhotoPreviewSheetView: View {
             }
         }
         .task { loadImage() }
+        .task(id: tile.id) { await resolveReadableLocation() }
         .onDisappear(perform: cancelRequest)
         .confirmationDialog(
             "Delete Recommended Best Result?",
@@ -3888,6 +3958,23 @@ private struct PhotoPreviewSheetView: View {
         tile.assetIdentifier ?? (tile.id.contains("/") ? tile.id : nil)
     }
 
+    private func resolveReadableLocation() async {
+        guard tile.hasLocation else {
+            readableLocationText = "Not available"
+            rawCoordinatesText = nil
+            return
+        }
+        readableLocationText = "Loading…"
+        rawCoordinatesText = nil
+        if let readableLocation = await MediaLocationService.resolveLocation(latitude: tile.locationLatitude, longitude: tile.locationLongitude) {
+            readableLocationText = readableLocation.displayName
+            rawCoordinatesText = readableLocation.rawCoordinatesText
+        } else {
+            readableLocationText = "Unknown location"
+            rawCoordinatesText = MediaLocationService.rawCoordinatesText(latitude: tile.locationLatitude, longitude: tile.locationLongitude)
+        }
+    }
+
     private func reloadImage() {
         cancelRequest()
         image = nil
@@ -4003,6 +4090,8 @@ private struct VideoPreviewSheetView: View {
     @State private var player: AVPlayer?
     @State private var requestID: PHImageRequestID?
     @State private var didFail: Bool = false
+    @State private var readableLocationText: String = "Loading…"
+    @State private var rawCoordinatesText: String?
 
     var body: some View {
         ZStack {
@@ -4032,7 +4121,8 @@ private struct VideoPreviewSheetView: View {
                         VStack(alignment: .leading, spacing: 9) {
                             metadataLine("Duration", value: video.durationText)
                             metadataLine("Recorded", value: "\(video.recordedDateText) at \(video.recordedTimeText)")
-                            metadataLine("Location", value: video.locationText)
+                            metadataLine("Location", value: readableLocationText)
+                            if let rawCoordinatesText { metadataLine("GPS coordinates", value: rawCoordinatesText) }
                             metadataLine("Size", value: video.originalSizeMB.storageFormatted)
                             metadataLine("Compressed size", value: compressedSizeMB.storageFormatted)
                             metadataLine("Estimated savings", value: savingsMB.storageFormatted)
@@ -4078,6 +4168,7 @@ private struct VideoPreviewSheetView: View {
             }
         }
         .task { loadPlayer() }
+        .task(id: video.id) { await resolveReadableLocation() }
         .onDisappear {
             player?.pause()
             cancelRequest()
@@ -4133,6 +4224,23 @@ private struct VideoPreviewSheetView: View {
                 .font(.caption.weight(.black))
                 .foregroundStyle(AppPalette.primaryText)
                 .multilineTextAlignment(.trailing)
+        }
+    }
+
+    private func resolveReadableLocation() async {
+        guard video.hasLocation else {
+            readableLocationText = "Not available"
+            rawCoordinatesText = nil
+            return
+        }
+        readableLocationText = "Loading…"
+        rawCoordinatesText = nil
+        if let readableLocation = await MediaLocationService.resolveLocation(latitude: video.locationLatitude, longitude: video.locationLongitude) {
+            readableLocationText = readableLocation.displayName
+            rawCoordinatesText = readableLocation.rawCoordinatesText
+        } else {
+            readableLocationText = "Unknown location"
+            rawCoordinatesText = video.rawCoordinatesText
         }
     }
 

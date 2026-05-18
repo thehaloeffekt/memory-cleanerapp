@@ -15,6 +15,8 @@ nonisolated struct PhotoTile: Identifiable, Hashable, Sendable {
     let confidenceLabel: String?
     let creationTime: TimeInterval
     let hasLocation: Bool
+    let locationLatitude: Double?
+    let locationLongitude: Double?
 
     init(
         id: String,
@@ -30,7 +32,9 @@ nonisolated struct PhotoTile: Identifiable, Hashable, Sendable {
         primaryBadge: String? = nil,
         confidenceLabel: String? = nil,
         creationTime: TimeInterval = 0,
-        hasLocation: Bool = false
+        hasLocation: Bool = false,
+        locationLatitude: Double? = nil,
+        locationLongitude: Double? = nil
     ) {
         self.id = id
         self.symbolName = symbolName
@@ -46,5 +50,7 @@ nonisolated struct PhotoTile: Identifiable, Hashable, Sendable {
         self.confidenceLabel = confidenceLabel
         self.creationTime = creationTime
         self.hasLocation = hasLocation
+        self.locationLatitude = locationLatitude
+        self.locationLongitude = locationLongitude
     }
 }
