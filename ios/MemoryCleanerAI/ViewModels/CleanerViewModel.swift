@@ -15,6 +15,8 @@ final class CleanerViewModel {
     var totalPhotoScanCount: Int = 0
     var scannedContactCount: Int = 0
     var totalContactScanCount: Int = 0
+    var scannedVideoCount: Int = 0
+    var totalVideoScanCount: Int = 0
     var selectedCluster: CleanerCluster?
     var reviewedClusterIDs: Set<String> = []
     var protectedMemoryIDs: Set<String> = ["vacation", "family"]
@@ -59,6 +61,10 @@ final class CleanerViewModel {
             guard totalContactScanCount > 0 else { return scanStageText }
             return "\(scanStageText) • \(scannedContactCount.compactCountFormatted)/\(totalContactScanCount.compactCountFormatted)"
         }
+        if totalVideoScanCount > 0 || scanStageText.localizedCaseInsensitiveContains("video") || scanStageText.localizedCaseInsensitiveContains("compression") {
+            guard totalVideoScanCount > 0 else { return scanStageText }
+            return "\(scanStageText) • \(scannedVideoCount.compactCountFormatted)/\(totalVideoScanCount.compactCountFormatted)"
+        }
         guard totalPhotoScanCount > 0 else { return scanStageText }
         return "\(scanStageText) • \(scannedPhotoCount.compactCountFormatted)/\(totalPhotoScanCount.compactCountFormatted)"
     }
@@ -97,6 +103,8 @@ final class CleanerViewModel {
         totalPhotoScanCount = 0
         scannedContactCount = 0
         totalContactScanCount = 0
+        scannedVideoCount = 0
+        totalVideoScanCount = 0
         pulseSeed += 1
 
         if access == .notDetermined {
@@ -127,14 +135,30 @@ final class CleanerViewModel {
                 self.scanStageText = progress.stage.rawValue
                 self.scannedPhotoCount = progress.scannedCount
                 self.totalPhotoScanCount = progress.totalCount
-                self.scanProgress = min(0.70, progress.progress * 0.70)
+                self.scanProgress = min(0.55, progress.progress * 0.55)
             }
         } else {
             photoResult = PhotoLibraryScanResult(snapshot: snapshot, clusters: CleanerCluster.samples.filter { $0.kind != .contacts })
         }
 
+        scanStageText = VideoScanStage.readingLibrary.rawValue
+        scanProgress = max(scanProgress, 0.56)
+
+        let videoResult: VideoScanResult
+        if access.canRead {
+            videoResult = await VideoLibraryService.scanAllVideos { [weak self] progress in
+                guard let self else { return }
+                self.scanStageText = progress.stage.rawValue
+                self.scannedVideoCount = progress.scannedCount
+                self.totalVideoScanCount = progress.totalCount
+                self.scanProgress = 0.55 + (progress.progress * 0.23)
+            }
+        } else {
+            videoResult = VideoScanResult(summary: .empty, groups: [])
+        }
+
         scanStageText = ContactScanStage.readingContacts.rawValue
-        scanProgress = max(scanProgress, 0.72)
+        scanProgress = max(scanProgress, 0.80)
 
         let contactResult: ContactScanResult
         if contactAccess.canRead {
@@ -143,15 +167,16 @@ final class CleanerViewModel {
                 self.scanStageText = progress.stage.rawValue
                 self.scannedContactCount = progress.scannedCount
                 self.totalContactScanCount = progress.totalCount
-                self.scanProgress = 0.70 + (progress.progress * 0.30)
+                self.scanProgress = 0.78 + (progress.progress * 0.22)
             }
         } else {
             contactResult = ContactScanResult(summary: .empty, groups: [])
         }
 
+        let videoCluster = VideoLibraryService.makeCluster(from: videoResult, access: access)
         let contactCluster = ContactCleanupService.makeCluster(from: contactResult, access: contactAccess)
         snapshot = photoResult.snapshot
-        clusters = photoResult.clusters.filter { $0.kind != .contacts } + [contactCluster]
+        clusters = photoResult.clusters.filter { $0.kind != .contacts && $0.kind != .videos } + [videoCluster, contactCluster]
         reviewedClusterIDs.removeAll()
         PhotoLibraryService.preheatThumbnails(for: clusters)
         scanProgress = 1
@@ -184,6 +209,8 @@ final class CleanerViewModel {
         totalPhotoScanCount = 0
         scannedContactCount = 0
         totalContactScanCount = 0
+        scannedVideoCount = 0
+        totalVideoScanCount = 0
         pulseSeed += 1
     }
 

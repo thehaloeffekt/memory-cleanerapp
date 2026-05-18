@@ -12,6 +12,8 @@ nonisolated struct CleanerCluster: Identifiable, Hashable, Sendable {
     let photoGroups: [CleanerPhotoGroup]
     let contactGroups: [ContactCleanupGroup]
     let contactsSummary: ContactsScanSummary
+    let videoGroups: [VideoCleanupGroup]
+    let videoSummary: VideoScanSummary
 
     init(
         id: String,
@@ -24,7 +26,9 @@ nonisolated struct CleanerCluster: Identifiable, Hashable, Sendable {
         tiles: [PhotoTile],
         photoGroups: [CleanerPhotoGroup] = [],
         contactGroups: [ContactCleanupGroup] = [],
-        contactsSummary: ContactsScanSummary = .empty
+        contactsSummary: ContactsScanSummary = .empty,
+        videoGroups: [VideoCleanupGroup] = [],
+        videoSummary: VideoScanSummary = .empty
     ) {
         self.id = id
         self.kind = kind
@@ -37,6 +41,8 @@ nonisolated struct CleanerCluster: Identifiable, Hashable, Sendable {
         self.photoGroups = photoGroups
         self.contactGroups = contactGroups
         self.contactsSummary = contactsSummary
+        self.videoGroups = videoGroups
+        self.videoSummary = videoSummary
     }
 
     static let samples: [CleanerCluster] = [

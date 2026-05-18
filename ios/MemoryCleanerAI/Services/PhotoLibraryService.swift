@@ -115,7 +115,9 @@ nonisolated enum PhotoLibraryService {
                 tiles: liveTiles,
                 photoGroups: cluster.photoGroups,
                 contactGroups: cluster.contactGroups,
-                contactsSummary: cluster.contactsSummary
+                contactsSummary: cluster.contactsSummary,
+                videoGroups: cluster.videoGroups,
+                videoSummary: cluster.videoSummary
             )
         }
     }
@@ -129,6 +131,11 @@ nonisolated enum PhotoLibraryService {
     @MainActor
     static func preheatThumbnails(for clusters: [CleanerCluster]) {
         let identifiers = Array(clusters.flatMap { cluster in
+            if !cluster.videoGroups.isEmpty {
+                return cluster.videoGroups.flatMap { group in
+                    group.videos.map(\.assetIdentifier)
+                }
+            }
             if cluster.photoGroups.isEmpty {
                 return cluster.tiles.compactMap(\.assetIdentifier)
             }
@@ -381,7 +388,7 @@ nonisolated enum PhotoLibraryService {
         )
 
         let liveSupportClusters = makeLiveClusters(from: CleanerCluster.samples.filter { cluster in
-            cluster.kind != .duplicates && cluster.kind != .similar
+            cluster.kind != .duplicates && cluster.kind != .similar && cluster.kind != .videos
         })
 
         return [duplicateCluster, similarCluster] + liveSupportClusters
