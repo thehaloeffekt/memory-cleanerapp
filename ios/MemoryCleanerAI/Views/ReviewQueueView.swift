@@ -30,6 +30,9 @@ struct ReviewQueueView: View {
                         }
                     }
 
+                    skippedItemsNotice
+                        .contentReveal(delay: 0.10)
+
                     safetyEducationSection
                         .contentReveal(delay: 0.12)
 
@@ -188,6 +191,33 @@ struct ReviewQueueView: View {
         let safetyBoost: Double = cluster.kind == .duplicates ? 850.0 : 0.0
         let videoBoost: Double = (cluster.kind == .videos || cluster.kind == .compressedVideos) && cluster.reclaimableMB > 1000 ? 700.0 : 0.0
         return storageWeight + confidenceWeight + itemWeight + safetyBoost + videoBoost
+    }
+
+    @ViewBuilder
+    private var skippedItemsNotice: some View {
+        if viewModel.reviewSkipSummary.hasSkippedItems {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "exclamationmark.magnifyingglass")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.ink)
+                    .frame(width: 42, height: 42)
+                    .background(AppPalette.actionGradient, in: .circle)
+                    .shadow(color: AppPalette.acid.opacity(0.20), radius: 12, y: 7)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Some items were skipped")
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Text("\(viewModel.reviewSkipSummary.summaryText) could not be loaded or are no longer available, so they were not added to the Review Queue.")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppPalette.mutedText)
+                        .lineSpacing(2)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+            .memoryCard(cornerRadius: 26)
+        }
     }
 
     private var safetyEducationSection: some View {

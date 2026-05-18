@@ -114,6 +114,7 @@ final class CleanerViewModel {
     var isUsingCachedResults: Bool = false
     var previousReclaimableMB: Int?
     var compressedVideoRecords: [CompressedVideoRecord] = []
+    var reviewSkipSummary: MediaReviewSkipSummary = .empty
 
     var clusters: [CleanerCluster] = CleanerCluster.samples
     let insights: [StorageInsight] = StorageInsight.samples
@@ -149,17 +150,18 @@ final class CleanerViewModel {
     }
 
     var reviewClusters: [CleanerCluster] {
-        let baseClusters = Self.deduplicatedReviewClusters(clusters)
+        let baseClusters = Self.validReviewClusters(from: Self.deduplicatedReviewClusters(clusters))
         guard let compressedCluster else { return baseClusters }
         if baseClusters.contains(where: { $0.kind == .compressedVideos }) { return baseClusters }
-        return Self.deduplicatedReviewClusters(baseClusters + [compressedCluster])
+        return Self.validReviewClusters(from: Self.deduplicatedReviewClusters(baseClusters + [compressedCluster]))
     }
 
     var compressedCluster: CleanerCluster? {
-        guard !compressedVideoRecords.isEmpty else { return nil }
-        let totalCompressedSize = compressedVideoRecords.reduce(0) { $0 + $1.compressedSizeMB }
-        let totalSaved = compressedVideoRecords.reduce(0) { $0 + $1.storageSavedMB }
-        let videos = compressedVideoRecords.map { record in
+        let validRecords = accessibleCompressedVideoRecords
+        guard !validRecords.isEmpty else { return nil }
+        let totalCompressedSize = validRecords.reduce(0) { $0 + $1.compressedSizeMB }
+        let totalSaved = validRecords.reduce(0) { $0 + $1.storageSavedMB }
+        let videos = validRecords.map { record in
             VideoCleanupItem(
                 id: record.id,
                 assetIdentifier: record.compressedAssetIdentifier ?? record.originalAssetIdentifier,
@@ -195,7 +197,7 @@ final class CleanerViewModel {
             kind: .compressedVideos,
             title: "Compressed by App",
             subtitle: "Review videos compressed by Memory Cleaner AI",
-            itemCount: compressedVideoRecords.count,
+            itemCount: validRecords.count,
             reclaimableMB: totalSaved,
             confidence: 1,
             tiles: videos.map { video in
@@ -221,23 +223,32 @@ final class CleanerViewModel {
                 VideoCleanupGroup(
                     id: "compressed-by-app-group",
                     title: "Compressed by App",
-                    subtitle: "\(compressedVideoRecords.count) compressed copies • \(totalCompressedSize.storageFormatted) stored • \(totalSaved.storageFormatted) saved",
+                    subtitle: "\(validRecords.count) compressed copies • \(totalCompressedSize.storageFormatted) stored • \(totalSaved.storageFormatted) saved",
                     videos: videos,
                     suggestedAction: "Manage compressed copies",
                     confidence: 1
                 )
             ],
             videoSummary: VideoScanSummary(
-                videosScanned: compressedVideoRecords.count,
-                largeVideosFound: compressedVideoRecords.count,
+                videosScanned: validRecords.count,
+                largeVideosFound: validRecords.count,
                 selectedForCompressionCount: 0,
                 selectedForDeletionCount: 0,
-                originalStorageMB: compressedVideoRecords.reduce(0) { $0 + $1.originalSizeMB },
+                originalStorageMB: validRecords.reduce(0) { $0 + $1.originalSizeMB },
                 estimatedStorageAfterCompressionMB: totalCompressedSize,
                 estimatedSavingsMB: totalSaved,
-                estimatedReductionPercent: totalSaved > 0 ? Double(totalSaved) / Double(max(1, compressedVideoRecords.reduce(0) { $0 + $1.originalSizeMB })) : 0
+                estimatedReductionPercent: totalSaved > 0 ? Double(totalSaved) / Double(max(1, validRecords.reduce(0) { $0 + $1.originalSizeMB })) : 0
             )
         )
+    }
+
+    var accessibleCompressedVideoRecords: [CompressedVideoRecord] {
+        let identifiers = compressedVideoRecords.compactMap(\.compressedAssetIdentifier)
+        let accessibleIdentifiers = VideoLibraryService.accessibleVideoIdentifiers(from: identifiers)
+        return compressedVideoRecords.filter { record in
+            guard let compressedAssetIdentifier = record.compressedAssetIdentifier else { return false }
+            return accessibleIdentifiers.contains(compressedAssetIdentifier)
+        }
     }
 
     var storageUsageProgress: Double {
@@ -304,7 +315,7 @@ final class CleanerViewModel {
                 if !launchClusters.contains(where: { $0.kind == .contacts }) {
                     launchClusters.append(contactCluster)
                 }
-                clusters = Self.deduplicatedReviewClusters(launchClusters)
+                clusters = Self.validReviewClusters(from: Self.deduplicatedReviewClusters(launchClusters))
                 PhotoLibraryService.preheatThumbnails(for: clusters)
             }
         }
@@ -434,7 +445,8 @@ final class CleanerViewModel {
         let contactCluster = ContactCleanupService.makeCluster(from: contactResult, access: contactAccess)
         let previousScanTotal = currentReclaimableMB
         snapshot = photoResult.snapshot
-        clusters = Self.deduplicatedReviewClusters(photoResult.clusters.filter { $0.kind != .contacts && $0.kind != .videos && $0.kind != .compressedVideos } + [videoCluster, contactCluster])
+        clusters = Self.validReviewClusters(from: Self.deduplicatedReviewClusters(photoResult.clusters.filter { $0.kind != .contacts && $0.kind != .videos && $0.kind != .compressedVideos } + [videoCluster, contactCluster]))
+        reviewSkipSummary = MediaReviewSkipSummary(unavailablePhotoCount: photoResult.skippedUnavailableCount, unavailableVideoCount: videoResult.skippedUnavailableCount)
         previousReclaimableMB = previousScanTotal
         if !isAutomaticRefresh {
             reviewedClusterIDs.removeAll()
@@ -502,7 +514,8 @@ final class CleanerViewModel {
         selectedVideoIDsByCluster.removeAll()
         reviewPath.removeAll()
         previousReclaimableMB = currentReclaimableMB
-        clusters = Self.deduplicatedReviewClusters(CleanerCluster.samples)
+        clusters = Self.validReviewClusters(from: Self.deduplicatedReviewClusters(CleanerCluster.samples))
+        reviewSkipSummary = .empty
         cleanedMB = 0
         removedItems = 0
         phase = .ready
@@ -596,7 +609,7 @@ final class CleanerViewModel {
             screenshotCount: cachedSummary.screenshotCount,
             estimatedStorageInMB: cachedSummary.estimatedStorageInMB
         )
-        clusters = Self.deduplicatedReviewClusters(cachedSummary.clusters.compactMap { summary in
+        clusters = Self.validReviewClusters(from: Self.deduplicatedReviewClusters(cachedSummary.clusters.compactMap { summary in
             guard let kind = ClusterKind(rawValue: summary.kindRawValue) else { return nil }
             return CleanerCluster(
                 id: Self.canonicalClusterID(for: kind, originalID: summary.id),
@@ -626,7 +639,7 @@ final class CleanerViewModel {
                     estimatedReductionPercent: summary.confidence
                 ) : .empty
             )
-        })
+        }))
     }
 
     private func persistCachedScanResults() {
@@ -677,6 +690,132 @@ final class CleanerViewModel {
 
     private static func cachedPreviewTiles(for kind: ClusterKind) -> [PhotoTile] {
         CleanerCluster.samples.first { $0.kind == kind }?.tiles ?? []
+    }
+
+    private static func validReviewClusters(from clusters: [CleanerCluster]) -> [CleanerCluster] {
+        clusters.compactMap(validReviewCluster)
+    }
+
+    private static func validReviewCluster(_ cluster: CleanerCluster) -> CleanerCluster? {
+        switch cluster.kind {
+        case .duplicates, .similar:
+            let validGroups = cluster.photoGroups.compactMap { group -> CleanerPhotoGroup? in
+                let uniqueTiles = uniquePhotoTiles(group.tiles).filter { $0.assetIdentifier != nil }
+                guard uniqueTiles.count >= 2 else { return nil }
+                let keeperID = uniqueTiles.contains(where: { $0.id == group.recommendedKeeperID }) ? group.recommendedKeeperID : (uniqueTiles.first(where: \.isKeeper)?.id ?? uniqueTiles[0].id)
+                return CleanerPhotoGroup(
+                    id: group.id,
+                    title: group.title,
+                    subtitle: group.subtitle,
+                    tiles: uniqueTiles,
+                    recommendedKeeperID: keeperID,
+                    reclaimableMB: uniqueTiles.filter { $0.id != keeperID && !$0.isFavorite }.reduce(0) { $0 + $1.estimatedSizeMB },
+                    confidence: group.confidence
+                )
+            }
+            guard !validGroups.isEmpty else { return nil }
+            return photoCluster(cluster, groups: validGroups)
+        case .screenshots, .blurry:
+            let validGroups = cluster.photoGroups.compactMap { group -> CleanerPhotoGroup? in
+                let uniqueTiles = uniquePhotoTiles(group.tiles).filter { $0.assetIdentifier != nil }
+                guard !uniqueTiles.isEmpty else { return nil }
+                return CleanerPhotoGroup(
+                    id: group.id,
+                    title: group.title,
+                    subtitle: group.subtitle,
+                    tiles: uniqueTiles,
+                    recommendedKeeperID: uniqueTiles.first(where: \.isKeeper)?.id ?? group.recommendedKeeperID,
+                    reclaimableMB: uniqueTiles.filter { !$0.isFavorite }.reduce(0) { $0 + $1.estimatedSizeMB },
+                    confidence: group.confidence
+                )
+            }
+            guard !validGroups.isEmpty else { return nil }
+            return photoCluster(cluster, groups: validGroups)
+        case .videos, .compressedVideos:
+            let validGroups = cluster.videoGroups.compactMap { group -> VideoCleanupGroup? in
+                var seen = Set<String>()
+                let videos = group.videos.filter { video in
+                    guard !video.assetIdentifier.isEmpty, !seen.contains(video.assetIdentifier) else { return false }
+                    seen.insert(video.assetIdentifier)
+                    return true
+                }
+                guard !videos.isEmpty else { return nil }
+                return VideoCleanupGroup(id: group.id, title: group.title, subtitle: group.subtitle, videos: videos, suggestedAction: group.suggestedAction, confidence: group.confidence)
+            }
+            guard !validGroups.isEmpty else { return nil }
+            return videoCluster(cluster, groups: validGroups)
+        case .contacts:
+            return cluster.contactGroups.isEmpty && cluster.itemCount == 0 ? nil : cluster
+        }
+    }
+
+    private static func uniquePhotoTiles(_ tiles: [PhotoTile]) -> [PhotoTile] {
+        var seen = Set<String>()
+        var output: [PhotoTile] = []
+        output.reserveCapacity(tiles.count)
+        for tile in tiles {
+            let key = tile.assetIdentifier ?? tile.id
+            guard !seen.contains(key) else { continue }
+            seen.insert(key)
+            output.append(tile)
+        }
+        return output
+    }
+
+    private static func photoCluster(_ cluster: CleanerCluster, groups: [CleanerPhotoGroup]) -> CleanerCluster {
+        let itemCount = groups.reduce(0) { $0 + $1.tiles.count }
+        let reclaimableMB = groups.reduce(0) { $0 + $1.reclaimableMB }
+        return CleanerCluster(
+            id: canonicalClusterID(for: cluster.kind, originalID: cluster.id),
+            kind: cluster.kind,
+            title: cluster.title,
+            subtitle: cluster.subtitle,
+            itemCount: itemCount,
+            reclaimableMB: reclaimableMB,
+            confidence: cluster.confidence,
+            tiles: Array(groups.flatMap(\.tiles).prefix(5)),
+            photoGroups: groups
+        )
+    }
+
+    private static func videoCluster(_ cluster: CleanerCluster, groups: [VideoCleanupGroup]) -> CleanerCluster {
+        let uniqueVideos = uniqueVideoItems(groups.flatMap(\.videos))
+        let originalStorage = uniqueVideos.filter(\.isSelectedByDefault).reduce(0) { $0 + $1.originalSizeMB }
+        let afterCompression = uniqueVideos.filter(\.isSelectedByDefault).reduce(0) { $0 + $1.balancedCompressedSizeMB }
+        let savings = max(0, originalStorage - afterCompression)
+        let summary = VideoScanSummary(
+            videosScanned: uniqueVideos.count,
+            largeVideosFound: uniqueVideos.count,
+            selectedForCompressionCount: uniqueVideos.filter { $0.isSelectedByDefault && !$0.isRecommendedDeletion }.count,
+            selectedForDeletionCount: uniqueVideos.filter { $0.isSelectedByDefault && $0.isRecommendedDeletion }.count,
+            originalStorageMB: originalStorage,
+            estimatedStorageAfterCompressionMB: afterCompression,
+            estimatedSavingsMB: savings,
+            estimatedReductionPercent: originalStorage > 0 ? Double(savings) / Double(originalStorage) : 0
+        )
+        return CleanerCluster(
+            id: canonicalClusterID(for: cluster.kind, originalID: cluster.id),
+            kind: cluster.kind,
+            title: cluster.title,
+            subtitle: cluster.subtitle,
+            itemCount: uniqueVideos.count,
+            reclaimableMB: cluster.kind == .compressedVideos ? cluster.reclaimableMB : savings,
+            confidence: cluster.confidence,
+            tiles: Array(cluster.tiles.filter { tile in tile.assetIdentifier != nil }.prefix(5)),
+            videoGroups: groups,
+            videoSummary: summary
+        )
+    }
+
+    private static func uniqueVideoItems(_ videos: [VideoCleanupItem]) -> [VideoCleanupItem] {
+        var seen = Set<String>()
+        var output: [VideoCleanupItem] = []
+        output.reserveCapacity(videos.count)
+        for video in videos where !seen.contains(video.assetIdentifier) {
+            seen.insert(video.assetIdentifier)
+            output.append(video)
+        }
+        return output
     }
 
     private static func deduplicatedReviewClusters(_ clusters: [CleanerCluster]) -> [CleanerCluster] {

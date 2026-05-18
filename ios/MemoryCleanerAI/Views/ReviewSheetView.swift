@@ -194,7 +194,7 @@ struct ReviewSheetView: View {
             Text(compressionErrorMessage ?? "Please try again.")
         }
         .alert(
-            "Some Photos Were Skipped",
+            "Some Items Were Skipped",
             isPresented: Binding(
                 get: { inaccessiblePhotoSkipCount > 0 },
                 set: { newValue in
@@ -204,7 +204,7 @@ struct ReviewSheetView: View {
         ) {
             Button("OK", role: .cancel) { inaccessiblePhotoSkipCount = 0 }
         } message: {
-            Text("\(inaccessiblePhotoSkipCount) selected items could not be accessed and were removed from this cleanup selection. Tap Clean again to continue with accessible photos only.")
+            Text("\(inaccessiblePhotoSkipCount) selected items could not be accessed and were removed from this cleanup selection. They were skipped and will not be included in cleanup actions.")
         }
         .tint(AppPalette.acid)
         .sensoryFeedback(.selection, trigger: selectedTileIDs.count)
@@ -282,7 +282,7 @@ struct ReviewSheetView: View {
             if isCompressedVideoCluster {
                 compressedVideoSummaryCard
 
-                if viewModel.compressedVideoRecords.isEmpty {
+                if accessibleCompressedVideoRecords.isEmpty {
                     compressedVideoEmptyState
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 } else {
@@ -916,7 +916,7 @@ struct ReviewSheetView: View {
                         .lineSpacing(2)
                 }
                 Spacer()
-                Text(viewModel.compressedVideoRecords.count.compactCountFormatted)
+                Text(accessibleCompressedVideoRecords.count.compactCountFormatted)
                     .font(.system(.headline, weight: .black).width(.condensed))
                     .foregroundStyle(AppPalette.ink)
                     .padding(.horizontal, 12)
@@ -926,10 +926,10 @@ struct ReviewSheetView: View {
             }
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
-                metric("Compressed Videos", value: "\(viewModel.compressedVideoRecords.count.compactCountFormatted)")
-                metric("Compressed Size", value: viewModel.compressedVideoRecords.reduce(0) { $0 + $1.compressedSizeMB }.storageFormatted)
-                metric("Storage Saved", value: viewModel.compressedVideoRecords.reduce(0) { $0 + $1.storageSavedMB }.storageFormatted)
-                metric("Originals Kept", value: "\(viewModel.compressedVideoRecords.filter(\.originalStillAvailable).count.compactCountFormatted)")
+                metric("Compressed Videos", value: "\(accessibleCompressedVideoRecords.count.compactCountFormatted)")
+                metric("Compressed Size", value: accessibleCompressedVideoRecords.reduce(0) { $0 + $1.compressedSizeMB }.storageFormatted)
+                metric("Storage Saved", value: accessibleCompressedVideoRecords.reduce(0) { $0 + $1.storageSavedMB }.storageFormatted)
+                metric("Originals Kept", value: "\(accessibleCompressedVideoRecords.filter(\.originalStillAvailable).count.compactCountFormatted)")
             }
         }
         .padding(18)
@@ -945,7 +945,7 @@ struct ReviewSheetView: View {
 
     private var compressedVideoManagementList: some View {
         LazyVStack(alignment: .leading, spacing: 12) {
-            ForEach(viewModel.compressedVideoRecords) { record in
+            ForEach(accessibleCompressedVideoRecords) { record in
                 CompressedVideoRecordRow(
                     record: record,
                     onOpenPhotos: openPhotosApp,
@@ -1002,11 +1002,11 @@ struct ReviewSheetView: View {
     private var compressedVideoActionBar: some View {
         VStack(spacing: 10) {
             HStack {
-                Text("\(viewModel.compressedVideoRecords.count.compactCountFormatted) compressed")
+                Text("\(accessibleCompressedVideoRecords.count.compactCountFormatted) compressed")
                     .font(.caption.weight(.black))
                     .foregroundStyle(AppPalette.primaryText)
                 Spacer()
-                Text("\(viewModel.compressedVideoRecords.reduce(0) { $0 + $1.storageSavedMB }.storageFormatted) Saved")
+                Text("\(accessibleCompressedVideoRecords.reduce(0) { $0 + $1.storageSavedMB }.storageFormatted) Saved")
                     .font(.caption.weight(.black))
                     .foregroundStyle(AppPalette.acid)
                     .contentTransition(.numericText())
@@ -1052,7 +1052,7 @@ struct ReviewSheetView: View {
             }
 
             Button {
-                isShowingVideoCompressionPreview = true
+                prepareVideoCompressionPreview()
             } label: {
                 Label("Review & Compress", systemImage: "video.fill")
                     .font(.headline.weight(.black))
@@ -1426,6 +1426,10 @@ struct ReviewSheetView: View {
 
     private var compressedOriginalVideoIDs: Set<String> {
         Set(viewModel.compressedVideoRecords.map(\.originalAssetIdentifier))
+    }
+
+    private var accessibleCompressedVideoRecords: [CompressedVideoRecord] {
+        viewModel.accessibleCompressedVideoRecords
     }
 
     private var selectedOriginalVideoMB: Int {
@@ -2129,8 +2133,41 @@ struct ReviewSheetView: View {
         )
     }
 
+    private func prepareVideoCompressionPreview() {
+        let selected = selectedVideos
+        let accessibleIDs = VideoLibraryService.accessibleVideoIDs(from: selected)
+        let skippedCount = selected.count - accessibleIDs.count
+
+        guard skippedCount == 0 else {
+            withAnimation(.snappy(duration: 0.18)) {
+                selectedVideoIDs = selectedVideoIDs.intersection(accessibleIDs)
+                viewModel.saveVideoSelection(selectedVideoIDs, for: cluster.id)
+            }
+            inaccessiblePhotoSkipCount = skippedCount
+            return
+        }
+
+        guard !selected.isEmpty else { return }
+        isShowingVideoCompressionPreview = true
+    }
+
     private func completeVideoCompression(moveOriginalToRecentlyDeleted: Bool) {
-        let videos = selectedVideos
+        let candidateVideos = selectedVideos
+        let accessibleIDs = VideoLibraryService.accessibleVideoIDs(from: candidateVideos)
+        let skippedCount = candidateVideos.count - accessibleIDs.count
+        guard skippedCount == 0 else {
+            withAnimation(.snappy(duration: 0.18)) {
+                selectedVideoIDs = selectedVideoIDs.intersection(accessibleIDs)
+                viewModel.saveVideoSelection(selectedVideoIDs, for: cluster.id)
+            }
+            isCompressingBatchVideos = false
+            batchCompressionProgress = nil
+            CompressionWakeLock.release("batch-compression")
+            inaccessiblePhotoSkipCount = skippedCount
+            return
+        }
+
+        let videos = candidateVideos
         let level = compressionLevel
         guard !videos.isEmpty, !isCompressingBatchVideos else { return }
         let startedAt = Date()

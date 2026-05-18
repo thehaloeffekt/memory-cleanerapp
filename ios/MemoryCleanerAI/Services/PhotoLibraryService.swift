@@ -49,12 +49,17 @@ nonisolated enum PhotoLibraryService {
 
         var infos: [PhotoAssetInfo] = []
         infos.reserveCapacity(totalCount)
+        var skippedUnavailableCount = 0
         let progressStep = max(1, totalCount / 80)
 
         for (index, asset) in assets.enumerated() {
             if Task.isCancelled { break }
 
-            let analysis = thumbnailAnalysis(for: asset)
+            guard let analysis = thumbnailAnalysis(for: asset) else {
+                skippedUnavailableCount += 1
+                continue
+            }
+
             infos.append(
                 PhotoAssetInfo(
                     asset: asset,
@@ -97,7 +102,7 @@ nonisolated enum PhotoLibraryService {
 
         await progressHandler(PhotoScanProgress(stage: .preparingRecommendations, scannedCount: infos.count, totalCount: totalCount, progress: 1.0))
 
-        return PhotoLibraryScanResult(snapshot: snapshot, clusters: clusters)
+        return PhotoLibraryScanResult(snapshot: snapshot, clusters: clusters, skippedUnavailableCount: skippedUnavailableCount)
     }
 
     static func makeLiveClusters(from clusters: [CleanerCluster]) -> [CleanerCluster] {
@@ -210,7 +215,7 @@ nonisolated enum PhotoLibraryService {
         guard !identifiersByTileID.isEmpty else { return [] }
 
         let assets = imageAssets(withLocalIdentifiers: Array(identifiersByTileID.values))
-        let accessibleAssetIDs = Set(assets.map(\.localIdentifier))
+        let accessibleAssetIDs = Set(assets.filter(isPhotoAssetDisplayable).map(\.localIdentifier))
         return Set(identifiersByTileID.compactMap { tileID, assetIdentifier in
             accessibleAssetIDs.contains(assetIdentifier) ? tileID : nil
         })
@@ -661,25 +666,39 @@ nonisolated enum PhotoLibraryService {
         return max(1, Int((megapixels * compressionFactor).rounded(.up)))
     }
 
-    private static func thumbnailAnalysis(for asset: PHAsset) -> PhotoThumbnailAnalysis {
+    private static func thumbnailAnalysis(for asset: PHAsset) -> PhotoThumbnailAnalysis? {
+        let localThumbnail = requestThumbnail(for: asset, targetSize: CGSize(width: 40, height: 40), networkAccessAllowed: false)
+        let thumbnail = localThumbnail
+            ?? requestThumbnail(for: asset, targetSize: CGSize(width: 40, height: 40), networkAccessAllowed: true)
+            ?? requestThumbnail(for: asset, targetSize: CGSize(width: 24, height: 24), networkAccessAllowed: true)
+
+        guard let thumbnail else { return nil }
+        return PhotoThumbnailAnalysis(visualHash: averageHash(for: thumbnail), focusScore: focusScore(for: thumbnail))
+    }
+
+    private static func isPhotoAssetDisplayable(_ asset: PHAsset) -> Bool {
+        requestThumbnail(for: asset, targetSize: CGSize(width: 30, height: 30), networkAccessAllowed: false) != nil
+            || requestThumbnail(for: asset, targetSize: CGSize(width: 30, height: 30), networkAccessAllowed: true) != nil
+            || requestThumbnail(for: asset, targetSize: CGSize(width: 18, height: 18), networkAccessAllowed: true) != nil
+    }
+
+    private static func requestThumbnail(for asset: PHAsset, targetSize: CGSize, networkAccessAllowed: Bool) -> UIImage? {
         let options = PHImageRequestOptions()
         options.deliveryMode = .fastFormat
         options.resizeMode = .fast
-        options.isNetworkAccessAllowed = false
+        options.isNetworkAccessAllowed = networkAccessAllowed
         options.isSynchronous = true
 
         var thumbnail: UIImage?
         PHImageManager.default().requestImage(
             for: asset,
-            targetSize: CGSize(width: 40, height: 40),
+            targetSize: targetSize,
             contentMode: .aspectFill,
             options: options
         ) { image, _ in
             thumbnail = image
         }
-
-        guard let thumbnail else { return PhotoThumbnailAnalysis(visualHash: nil, focusScore: nil) }
-        return PhotoThumbnailAnalysis(visualHash: averageHash(for: thumbnail), focusScore: focusScore(for: thumbnail))
+        return thumbnail
     }
 
     private static func averageHash(for image: UIImage) -> UInt64? {
@@ -868,6 +887,13 @@ nonisolated enum PhotoLibraryService {
 nonisolated struct PhotoLibraryScanResult: Sendable {
     let snapshot: PhotoLibrarySnapshot
     let clusters: [CleanerCluster]
+    let skippedUnavailableCount: Int
+
+    init(snapshot: PhotoLibrarySnapshot, clusters: [CleanerCluster], skippedUnavailableCount: Int = 0) {
+        self.snapshot = snapshot
+        self.clusters = clusters
+        self.skippedUnavailableCount = skippedUnavailableCount
+    }
 }
 
 nonisolated struct PhotoScanProgress: Sendable {

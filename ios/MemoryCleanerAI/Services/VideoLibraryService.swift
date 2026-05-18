@@ -1,5 +1,6 @@
 import Foundation
 import Photos
+import UIKit
 
 nonisolated enum VideoLibraryService {
     static func scanAllVideos(
@@ -14,10 +15,15 @@ nonisolated enum VideoLibraryService {
 
             var infos: [VideoAssetInfo] = []
             infos.reserveCapacity(totalCount)
+            var skippedUnavailableCount = 0
             let progressStep = max(1, totalCount / 90)
 
             for (index, asset) in assets.enumerated() {
                 if Task.isCancelled { break }
+                guard isVideoAssetDisplayable(asset) else {
+                    skippedUnavailableCount += 1
+                    continue
+                }
                 infos.append(VideoAssetInfo(asset: asset, sourceIndex: index))
 
                 if index % progressStep == 0 || index == totalCount - 1 {
@@ -40,8 +46,24 @@ nonisolated enum VideoLibraryService {
             let summary = makeSummary(from: infos, groups: groups)
             await progressHandler(VideoScanProgress(stage: .preparingRecommendations, scannedCount: infos.count, totalCount: totalCount, progress: 1.0))
 
-            return VideoScanResult(summary: summary, groups: groups)
+            return VideoScanResult(summary: summary, groups: groups, skippedUnavailableCount: skippedUnavailableCount)
         }.value
+    }
+
+    static func accessibleVideoIDs(from videos: [VideoCleanupItem]) -> Set<String> {
+        let accessibleIdentifiers = accessibleVideoIdentifiers(from: videos.map(\.assetIdentifier))
+        return Set(videos.compactMap { accessibleIdentifiers.contains($0.assetIdentifier) ? $0.id : nil })
+    }
+
+    static func accessibleVideoIdentifiers(from identifiers: [String]) -> Set<String> {
+        guard !identifiers.isEmpty else { return [] }
+        let result = PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil)
+        var accessibleIdentifiers: Set<String> = []
+        result.enumerateObjects { asset, _, _ in
+            guard asset.mediaType == .video, isVideoAssetDisplayable(asset) else { return }
+            accessibleIdentifiers.insert(asset.localIdentifier)
+        }
+        return accessibleIdentifiers
     }
 
     static func makeCluster(from result: VideoScanResult, access: PhotoLibraryAccess) -> CleanerCluster {
@@ -86,7 +108,7 @@ nonisolated enum VideoLibraryService {
             id: "heavy-videos",
             kind: .videos,
             title: "Large videos",
-            subtitle: result.groups.isEmpty ? "No videos found" : "\(result.summary.videosScanned) videos ready for full review",
+            subtitle: result.groups.isEmpty ? "No available videos found" : "\(result.summary.videosScanned) accessible videos ready for full review",
             itemCount: result.summary.videosScanned,
             reclaimableMB: result.summary.estimatedSavingsMB,
             confidence: result.groups.isEmpty ? 0 : 0.89,
@@ -279,7 +301,8 @@ nonisolated enum VideoLibraryService {
     }
 
     private static func makeSummary(from infos: [VideoAssetInfo], groups: [VideoCleanupGroup]) -> VideoScanSummary {
-        let uniqueVideos = uniqueVideos(from: infos)
+        let groupedVideoIDs = Set(groups.flatMap { group in group.videos.map(\.assetIdentifier) })
+        let uniqueVideos = uniqueVideos(from: infos).filter { groupedVideoIDs.contains($0.localIdentifier) }
         let selectedVideos = uniqueVideos.filter { !$0.isFavorite && $0.estimatedSavingsMB >= 30 && actionLabel(for: $0, fallback: "Compress video") != "Already Optimized" }
         let originalStorage = selectedVideos.reduce(0) { $0 + $1.estimatedSizeMB }
         let afterCompression = selectedVideos.reduce(0) { $0 + $1.estimatedCompressedSizeMB(for: .balanced) }
@@ -341,11 +364,43 @@ nonisolated enum VideoLibraryService {
         if hours > 0 { return String(format: "%d:%02d:%02d", hours, minutes, seconds) }
         return String(format: "%d:%02d", minutes, seconds)
     }
+
+    private static func isVideoAssetDisplayable(_ asset: PHAsset) -> Bool {
+        requestVideoThumbnail(for: asset, targetSize: CGSize(width: 48, height: 48), networkAccessAllowed: false) != nil
+            || requestVideoThumbnail(for: asset, targetSize: CGSize(width: 48, height: 48), networkAccessAllowed: true) != nil
+            || requestVideoThumbnail(for: asset, targetSize: CGSize(width: 24, height: 24), networkAccessAllowed: true) != nil
+    }
+
+    private static func requestVideoThumbnail(for asset: PHAsset, targetSize: CGSize, networkAccessAllowed: Bool) -> UIImage? {
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .fastFormat
+        options.resizeMode = .fast
+        options.isNetworkAccessAllowed = networkAccessAllowed
+        options.isSynchronous = true
+
+        var thumbnail: UIImage?
+        PHImageManager.default().requestImage(
+            for: asset,
+            targetSize: targetSize,
+            contentMode: .aspectFill,
+            options: options
+        ) { image, _ in
+            thumbnail = image
+        }
+        return thumbnail
+    }
 }
 
 nonisolated struct VideoScanResult: Sendable {
     let summary: VideoScanSummary
     let groups: [VideoCleanupGroup]
+    let skippedUnavailableCount: Int
+
+    init(summary: VideoScanSummary, groups: [VideoCleanupGroup], skippedUnavailableCount: Int = 0) {
+        self.summary = summary
+        self.groups = groups
+        self.skippedUnavailableCount = skippedUnavailableCount
+    }
 }
 
 nonisolated struct VideoScanProgress: Sendable {
