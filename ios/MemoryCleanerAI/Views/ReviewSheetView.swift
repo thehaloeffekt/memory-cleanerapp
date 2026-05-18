@@ -301,15 +301,14 @@ struct ReviewSheetView: View {
     }
 
     private var photoGrid: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 14)], spacing: 14) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 168), spacing: 14)], spacing: 16) {
             ForEach(displayTiles) { tile in
-                Button {
-                    previewTile = tile
-                } label: {
-                    PhotoReviewTileView(tile: tile, isSelected: selectedTileIDs.contains(tile.id))
-                }
-                .buttonStyle(PremiumPressButtonStyle())
-                .accessibilityLabel("Preview photo before cleanup")
+                PhotoReviewTileView(
+                    tile: tile,
+                    isSelected: selectedTileIDs.contains(tile.id),
+                    onPreview: { previewTile = tile },
+                    onToggleSelection: { toggle(tile) }
+                )
             }
         }
         .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -1862,38 +1861,47 @@ private struct SimilarPhotoGroupView: View {
     @Binding var selectedTileIDs: Set<String>
     @Binding var previewTile: PhotoTile?
 
+    private let cardWidth: CGFloat = 286
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(group.title)
-                        .font(.system(.headline, weight: .black).width(.condensed))
-                        .foregroundStyle(AppPalette.primaryText)
-                    Text(group.subtitle)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(AppPalette.mutedText)
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(group.title)
+                            .font(.system(.title3, weight: .black).width(.condensed))
+                            .foregroundStyle(AppPalette.primaryText)
+                        Text(group.subtitle)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppPalette.mutedText)
+                            .lineSpacing(2)
+                    }
+                    Spacer(minLength: 8)
+                    Text("Potential savings: \(group.reclaimableMB.storageFormatted)")
+                        .font(.caption2.weight(.black))
+                        .foregroundStyle(AppPalette.acid)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(AppPalette.elevatedBase.opacity(0.72), in: .capsule)
+                        .overlay { Capsule().stroke(AppPalette.brightStroke.opacity(0.58), lineWidth: 1) }
                 }
-                Spacer()
-                Text(group.reclaimableMB.storageFormatted)
-                    .font(.caption.weight(.black))
-                    .foregroundStyle(AppPalette.acid)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(AppPalette.elevatedBase.opacity(0.72), in: .capsule)
-                    .overlay { Capsule().stroke(AppPalette.brightStroke.opacity(0.58), lineWidth: 1) }
+
+                Text("Best result recommended. Extras use only the corner checkmark for delete selection.")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppPalette.secondaryText)
+                    .lineSpacing(2)
             }
 
             ScrollView(.horizontal) {
-                LazyHStack(spacing: 12) {
+                LazyHStack(alignment: .top, spacing: 16) {
                     ForEach(group.tiles) { tile in
-                        Button {
-                            previewTile = tile
-                        } label: {
-                            PhotoReviewTileView(tile: tile, isSelected: selectedTileIDs.contains(tile.id))
-                                .frame(width: 172)
-                        }
-                        .buttonStyle(PremiumPressButtonStyle())
-                        .accessibilityLabel("Preview photo before cleanup")
+                        PhotoReviewTileView(
+                            tile: tile,
+                            isSelected: selectedTileIDs.contains(tile.id),
+                            onPreview: { previewTile = tile },
+                            onToggleSelection: { toggle(tile) }
+                        )
+                        .frame(width: cardWidth)
                     }
                 }
                 .scrollTargetLayout()
@@ -1901,17 +1909,17 @@ private struct SimilarPhotoGroupView: View {
             .scrollIndicators(.hidden)
             .contentMargins(.horizontal, 2)
         }
-        .padding(15)
-        .background(AppPalette.elevatedBase.opacity(0.54), in: .rect(cornerRadius: 26, style: .continuous))
+        .padding(17)
+        .background(AppPalette.elevatedBase.opacity(0.54), in: .rect(cornerRadius: 30, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
+            RoundedRectangle(cornerRadius: 30, style: .continuous)
                 .stroke(AppPalette.border.opacity(0.56), lineWidth: 1)
         }
         .shadow(color: AppPalette.background.opacity(0.42), radius: 14, y: 8)
     }
 
     private func toggle(_ tile: PhotoTile) {
-        guard !tile.isKeeper else { return }
+        guard !tile.isKeeper, !tile.isFavorite else { return }
         withAnimation(.snappy(duration: 0.18)) {
             if selectedTileIDs.contains(tile.id) {
                 selectedTileIDs.remove(tile.id)
@@ -2224,11 +2232,52 @@ private struct VideoCleanupRowView: View {
 private struct PhotoReviewTileView: View {
     let tile: PhotoTile
     let isSelected: Bool
+    let onPreview: () -> Void
+    let onToggleSelection: (() -> Void)?
     @State private var thumbnail: UIImage?
     @State private var requestID: PHImageRequestID?
     @State private var didFailThumbnail: Bool = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ZStack(alignment: .topTrailing) {
+                Button {
+                    onPreview()
+                } label: {
+                    imageCard
+                }
+                .buttonStyle(PremiumPressButtonStyle())
+                .accessibilityLabel("Preview photo before cleanup")
+
+                if !tile.isKeeper {
+                    Button {
+                        onToggleSelection?()
+                    } label: {
+                        selectionControl
+                    }
+                    .buttonStyle(PremiumPressButtonStyle())
+                    .disabled(onToggleSelection == nil || tile.isFavorite)
+                    .padding(10)
+                    .accessibilityLabel(isSelected ? "Deselect photo for deletion" : "Select photo for deletion")
+                }
+            }
+
+            metadataBlock
+        }
+        .scaleEffect(isSelected ? 1.01 : 1)
+        .animation(.snappy(duration: 0.18), value: isSelected)
+        .animation(.snappy(duration: 0.22), value: thumbnail)
+        .onAppear(perform: loadThumbnail)
+        .onDisappear(perform: cancelThumbnailRequest)
+        .onChange(of: tile.assetIdentifier) { _, _ in
+            cancelThumbnailRequest()
+            thumbnail = nil
+            didFailThumbnail = false
+            loadThumbnail()
+        }
+    }
+
+    private var imageCard: some View {
         AppPalette.background.opacity(0.92)
             .aspectRatio(0.78, contentMode: .fit)
             .overlay {
@@ -2246,67 +2295,100 @@ private struct PhotoReviewTileView: View {
                     }
                 }
             }
-            .clipShape(.rect(cornerRadius: 24, style: .continuous))
+            .clipShape(.rect(cornerRadius: 26, style: .continuous))
             .loadingShimmer(isActive: tile.assetIdentifier != nil && thumbnail == nil && !didFailThumbnail)
             .overlay(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(tile.primaryBadge ?? (tile.isKeeper ? "Best Result" : "\(tile.qualityScore)"))
-                        .font(.caption2.weight(.black))
-                        .foregroundStyle(tile.isKeeper ? AppPalette.ink : AppPalette.primaryText)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(tile.isKeeper ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.background.opacity(0.82), AppPalette.elevatedBase.opacity(0.68)], startPoint: .topLeading, endPoint: .bottomTrailing), in: .capsule)
-                        .overlay { Capsule().stroke(tile.isKeeper ? AppPalette.primaryText.opacity(0.24) : AppPalette.border.opacity(0.50), lineWidth: 1) }
-
-                    badgeStack
-                }
-                .padding(8)
-            }
-            .overlay(alignment: .topTrailing) {
-                if !tile.isKeeper {
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.title3.weight(.black))
-                        .foregroundStyle(isSelected ? AppPalette.acid : AppPalette.secondaryText)
-                        .symbolEffect(.pulse, value: isSelected)
-                        .shadow(color: isSelected ? AppPalette.acid.opacity(0.50) : AppPalette.background.opacity(0.40), radius: 8)
-                        .padding(8)
+                if tile.isKeeper {
+                    bestResultBadge
+                        .padding(10)
                 }
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .stroke(tile.isKeeper ? AppPalette.acid : (isSelected ? AppPalette.acid : AppPalette.border.opacity(0.62)), lineWidth: (isSelected || tile.isKeeper) ? 2 : 1)
             }
             .shadow(color: (isSelected || tile.isKeeper) ? AppPalette.acid.opacity(0.24) : AppPalette.background.opacity(0.48), radius: (isSelected || tile.isKeeper) ? 17 : 9, y: 8)
-            .scaleEffect(isSelected ? 1.015 : 1)
-            .contentShape(.rect(cornerRadius: 24, style: .continuous))
-            .animation(.snappy(duration: 0.18), value: isSelected)
-            .animation(.snappy(duration: 0.22), value: thumbnail)
-            .onAppear(perform: loadThumbnail)
-            .onDisappear(perform: cancelThumbnailRequest)
-            .onChange(of: tile.assetIdentifier) { _, _ in
-                cancelThumbnailRequest()
-                thumbnail = nil
-                didFailThumbnail = false
-                loadThumbnail()
-            }
+            .contentShape(.rect(cornerRadius: 26, style: .continuous))
     }
 
-    @ViewBuilder
-    private var badgeStack: some View {
-        let badges = badges(for: tile)
-        if !badges.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(badges, id: \.self) { badge in
-                    Text(badge)
-                        .font(.system(size: 9, weight: .black, design: .rounded))
-                        .foregroundStyle(AppPalette.primaryText)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 4)
-                        .background(AppPalette.background.opacity(0.76), in: .capsule)
-                        .overlay { Capsule().stroke(AppPalette.border.opacity(0.48), lineWidth: 1) }
+    private var bestResultBadge: some View {
+        Text("Best Result")
+            .font(.system(size: 10, weight: .black, design: .rounded))
+            .foregroundStyle(AppPalette.ink)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(AppPalette.actionGradient, in: .capsule)
+            .overlay { Capsule().stroke(AppPalette.primaryText.opacity(0.24), lineWidth: 1) }
+            .shadow(color: AppPalette.acid.opacity(0.30), radius: 9, y: 4)
+    }
+
+    private var selectionControl: some View {
+        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+            .font(.title2.weight(.black))
+            .foregroundStyle(isSelected ? AppPalette.acid : AppPalette.primaryText.opacity(0.88))
+            .symbolEffect(.pulse, value: isSelected)
+            .frame(width: 44, height: 44)
+            .background(AppPalette.background.opacity(0.62), in: .circle)
+            .overlay { Circle().stroke(isSelected ? AppPalette.acid.opacity(0.80) : AppPalette.primaryText.opacity(0.22), lineWidth: 1) }
+            .shadow(color: isSelected ? AppPalette.acid.opacity(0.50) : AppPalette.background.opacity(0.40), radius: 9, y: 5)
+    }
+
+    private var metadataBlock: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            if !metadataBadges.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(metadataBadges.prefix(3), id: \.self) { badge in
+                            metadataBadge(badge)
+                        }
+                    }
+                    HStack(spacing: 6) {
+                        ForEach(metadataBadges.prefix(2), id: \.self) { badge in
+                            metadataBadge(badge)
+                        }
+                    }
                 }
             }
+
+            HStack(spacing: 7) {
+                Label(tile.estimatedSizeMB.storageFormatted, systemImage: "externaldrive.fill")
+                if let dateText {
+                    Text("•")
+                    Text(dateText)
+                }
+            }
+            .font(.caption2.weight(.black))
+            .foregroundStyle(AppPalette.secondaryText)
+            .lineLimit(1)
         }
+        .padding(.horizontal, 2)
+    }
+
+    private func metadataBadge(_ badge: String) -> some View {
+        Text(badge)
+            .font(.system(size: 9, weight: .black, design: .rounded))
+            .foregroundStyle(AppPalette.primaryText)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(AppPalette.background.opacity(0.72), in: .capsule)
+            .overlay { Capsule().stroke(AppPalette.border.opacity(0.48), lineWidth: 1) }
+    }
+
+    private var metadataBadges: [String] {
+        var badges: [String] = []
+        if tile.isFavorite { badges.append("Favorite") }
+        if tile.isEdited { badges.append("Edited") }
+        if tile.isScreenshot { badges.append("Screenshot") }
+        if tile.isLowerQuality { badges.append("Lower Quality") }
+        if let primaryBadge = tile.primaryBadge, !tile.isKeeper, !primaryBadge.localizedCaseInsensitiveContains("selected") {
+            badges.append(primaryBadge)
+        }
+        return Array(NSOrderedSet(array: badges).compactMap { $0 as? String }.prefix(3))
+    }
+
+    private var dateText: String? {
+        guard tile.creationTime > 0 else { return nil }
+        return Date(timeIntervalSince1970: tile.creationTime).formatted(.dateTime.month(.abbreviated).day().year())
     }
 
     private var loadingArtwork: some View {
@@ -2318,7 +2400,7 @@ private struct PhotoReviewTileView: View {
             )
             VStack(spacing: 8) {
                 Image(systemName: "photo")
-                    .font(.system(size: 26, weight: .black))
+                    .font(.system(size: 28, weight: .black))
                     .foregroundStyle(AppPalette.acid.opacity(0.80))
                 Text("Loading photo")
                     .font(.system(size: 10, weight: .black, design: .rounded))
@@ -2337,7 +2419,7 @@ private struct PhotoReviewTileView: View {
             )
             VStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 26, weight: .black))
+                    .font(.system(size: 28, weight: .black))
                     .foregroundStyle(AppPalette.acid)
                 Text("Photo unavailable")
                     .font(.system(size: 10, weight: .black, design: .rounded))
@@ -2350,16 +2432,6 @@ private struct PhotoReviewTileView: View {
             .padding(8)
             .allowsHitTesting(false)
         }
-    }
-
-    private func badges(for tile: PhotoTile) -> [String] {
-        var badges: [String] = []
-        if let primaryBadge = tile.primaryBadge, !tile.isKeeper { badges.append(primaryBadge) }
-        if tile.isFavorite && tile.primaryBadge != "Favorite" && tile.primaryBadge != "Favorite — Keep" { badges.append("Favorite") }
-        if tile.isEdited { badges.append("Edited") }
-        if tile.isScreenshot && tile.primaryBadge != "Screenshot" { badges.append("Screenshot") }
-        if tile.isLowerQuality && tile.primaryBadge != "Low Focus" && tile.primaryBadge != "Blurry" && tile.primaryBadge != "Poor Sharpness" { badges.append("Lower Quality") }
-        return Array(badges.prefix(2))
     }
 
     private func loadThumbnail() {
@@ -2383,7 +2455,7 @@ private struct PhotoReviewTileView: View {
         options.isSynchronous = false
 
         let scale = UIScreen.main.scale
-        let targetSize = CGSize(width: 220 * scale, height: 282 * scale)
+        let targetSize = CGSize(width: 380 * scale, height: 488 * scale)
 
         requestID = PhotoLibraryService.thumbnailCachingManager.requestImage(
             for: asset,
