@@ -113,7 +113,9 @@ nonisolated enum PhotoLibraryService {
                 reclaimableMB: cluster.reclaimableMB,
                 confidence: cluster.confidence,
                 tiles: liveTiles,
-                photoGroups: cluster.photoGroups
+                photoGroups: cluster.photoGroups,
+                contactGroups: cluster.contactGroups,
+                contactsSummary: cluster.contactsSummary
             )
         }
     }
@@ -499,6 +501,8 @@ nonisolated enum PhotoLibraryService {
             fetchAssetIdentifiers(mediaType: .image, limit: limit, offset: 10)
         case .videos:
             fetchAssetIdentifiers(mediaType: .video, limit: limit, offset: 0)
+        case .contacts:
+            []
         }
     }
 

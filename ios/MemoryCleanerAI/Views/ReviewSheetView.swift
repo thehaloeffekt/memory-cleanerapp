@@ -1,19 +1,24 @@
 import SwiftUI
 import Photos
+import UIKit
 
 struct ReviewSheetView: View {
     let cluster: CleanerCluster
     let viewModel: CleanerViewModel
     @State private var selectedTileIDs: Set<String>
+    @State private var selectedContactIDs: Set<String>
     @State private var previewTile: PhotoTile?
     @State private var isPhotoGridPreparing: Bool = true
+    @State private var isShowingContactConfirmation: Bool = false
 
     init(cluster: CleanerCluster, viewModel: CleanerViewModel) {
         self.cluster = cluster
         self.viewModel = viewModel
         let tiles = cluster.photoGroups.isEmpty ? cluster.tiles : cluster.photoGroups.flatMap(\.tiles)
+        let contacts = cluster.contactGroups.flatMap(\.contacts)
         _selectedTileIDs = State(initialValue: Set(tiles.filter { !$0.isKeeper && !$0.isFavorite }.map(\.id)))
-        _isPhotoGridPreparing = State(initialValue: tiles.contains { $0.assetIdentifier != nil })
+        _selectedContactIDs = State(initialValue: Set(contacts.filter { !$0.isKeeper && !$0.isProtected }.map(\.id)))
+        _isPhotoGridPreparing = State(initialValue: cluster.kind != .contacts && tiles.contains { $0.assetIdentifier != nil })
     }
 
     var body: some View {
@@ -23,26 +28,46 @@ struct ReviewSheetView: View {
 
                 ScrollView {
                     VStack(spacing: 22) {
-                        if viewModel.access == .limited {
-                            limitedPermissionCard
-                                .contentReveal(delay: 0.02)
-                        }
+                        if isContactsCluster {
+                            if !viewModel.contactAccess.canRead {
+                                contactsPermissionCard
+                                    .contentReveal(delay: 0.02)
+                            }
 
-                        summaryCard
+                            contactsSummaryCard
 
-                        if isPhotoGridPreparing {
-                            PhotoGridLoadingView(tileCount: max(6, displayTileCount))
-                                .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
-                        } else if hasNoRealResults {
-                            emptyState
-                                .transition(.opacity.combined(with: .move(edge: .bottom)))
-                        } else if cluster.photoGroups.isEmpty {
-                            photoGrid
+                            if !viewModel.contactAccess.canRead {
+                                EmptyView()
+                            } else if cluster.contactGroups.isEmpty {
+                                contactsEmptyState
+                                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                            } else {
+                                contactGroupedResults
+                            }
+
+                            contactsSafetyCard
                         } else {
-                            groupedResults
-                        }
+                            if viewModel.access == .limited {
+                                limitedPermissionCard
+                                    .contentReveal(delay: 0.02)
+                            }
 
-                        safetyCard
+                            summaryCard
+
+                            if isPhotoGridPreparing {
+                                PhotoGridLoadingView(tileCount: max(6, displayTileCount))
+                                    .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
+                            } else if hasNoRealResults {
+                                emptyState
+                                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                            } else if cluster.photoGroups.isEmpty {
+                                photoGrid
+                            } else {
+                                groupedResults
+                            }
+
+                            safetyCard
+                        }
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 18)
@@ -50,7 +75,7 @@ struct ReviewSheetView: View {
                 }
                 .scrollIndicators(.hidden)
             }
-            .navigationTitle(cluster.kind == .similar ? "Similar Photos" : cluster.title)
+            .navigationTitle(navigationTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
@@ -63,7 +88,11 @@ struct ReviewSheetView: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                actionBar
+                if isContactsCluster {
+                    contactsActionBar
+                } else {
+                    actionBar
+                }
             }
             .alert("Preview", isPresented: previewBinding) {
                 Button("Close", role: .cancel) { previewTile = nil }
@@ -72,11 +101,22 @@ struct ReviewSheetView: View {
                     Text("Quality score: \(previewTile.qualityScore). This placeholder represents a full-size preview before deletion.")
                 }
             }
+            .alert("Review & Merge", isPresented: $isShowingContactConfirmation) {
+                Button("Cancel", role: .cancel) { }
+                Button("Confirm Cleanup") {
+                    withAnimation(.snappy) {
+                        viewModel.completeReview(for: cluster)
+                    }
+                }
+            } message: {
+                Text("Memory Cleaner AI will preserve the recommended best contact in each group and review \(selectedContactIDs.count) selected cleanup actions. No unique information is removed without this confirmation.")
+            }
         }
         .tint(AppPalette.acid)
         .sensoryFeedback(.selection, trigger: selectedTileIDs.count)
+        .sensoryFeedback(.selection, trigger: selectedContactIDs.count)
         .task(id: cluster.id) {
-            guard displayTiles.contains(where: { $0.assetIdentifier != nil }) else {
+            guard !isContactsCluster, displayTiles.contains(where: { $0.assetIdentifier != nil }) else {
                 isPhotoGridPreparing = false
                 return
             }
@@ -350,6 +390,217 @@ struct ReviewSheetView: View {
         }
     }
 
+    private var contactsSummaryCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Review before merging")
+                        .font(.system(.title2, weight: .black).width(.compressed))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Text(contactsSummarySubtitle)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AppPalette.mutedText)
+                        .lineSpacing(2)
+                }
+                Spacer()
+                Text("\(selectedContactIDs.count.compactCountFormatted) actions")
+                    .font(.system(.headline, weight: .black).width(.condensed))
+                    .foregroundStyle(AppPalette.ink)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(AppPalette.actionGradient, in: .capsule)
+                    .shadow(color: AppPalette.acid.opacity(0.24), radius: 12, y: 7)
+            }
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
+                metric("Duplicate Groups Found", value: "\(cluster.contactsSummary.duplicateGroupCount.compactCountFormatted)")
+                metric("Contacts Reviewed", value: "\(cluster.contactsSummary.contactsReviewed.compactCountFormatted)")
+                metric("Recommended to Merge", value: "\(cluster.contactsSummary.recommendedMergeCount.compactCountFormatted)")
+                metric("Empty or Incomplete Contacts", value: "\((cluster.contactsSummary.emptyContactCount + cluster.contactsSummary.incompleteContactCount).compactCountFormatted)")
+                metric("Cleanup Actions Suggested", value: "\(cluster.contactsSummary.cleanupActionCount.compactCountFormatted)")
+            }
+        }
+        .padding(18)
+        .background(alignment: .topTrailing) {
+            Circle()
+                .fill(AppPalette.acid.opacity(0.20))
+                .frame(width: 160, height: 160)
+                .blur(radius: 34)
+                .offset(x: 62, y: -70)
+        }
+        .memoryCard(cornerRadius: 30)
+    }
+
+    private var contactGroupedResults: some View {
+        LazyVStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Button("Deselect All") {
+                    withAnimation(.snappy) {
+                        selectedContactIDs.removeAll()
+                    }
+                }
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .premiumGlassControl(cornerRadius: 22)
+                .buttonStyle(PremiumPressButtonStyle())
+
+                Button("Select Recommended") {
+                    withAnimation(.snappy) {
+                        selectedContactIDs = recommendedContactCleanupIDs
+                    }
+                }
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.ink)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background(AppPalette.actionGradient, in: .rect(cornerRadius: 22, style: .continuous))
+                .shadow(color: AppPalette.acid.opacity(0.22), radius: 14, y: 8)
+                .buttonStyle(PremiumPressButtonStyle())
+            }
+
+            ForEach(Array(cluster.contactGroups.enumerated()), id: \.element.id) { index, group in
+                ContactCleanupGroupView(
+                    group: group,
+                    selectedContactIDs: $selectedContactIDs
+                )
+                .contentReveal(delay: min(0.16, Double(index) * 0.018))
+            }
+        }
+    }
+
+    private var contactsPermissionCard: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "person.crop.circle.badge.exclamationmark")
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.ink)
+                .frame(width: 44, height: 44)
+                .background(AppPalette.actionGradient, in: .circle)
+                .shadow(color: AppPalette.acid.opacity(0.24), radius: 12, y: 7)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Contacts Access Needed")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                Text("Memory Cleaner AI needs contacts access to scan for duplicate, incomplete, and empty contacts.")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineSpacing(2)
+                Button(viewModel.contactAccess == .notDetermined ? "Grant Access" : "Open Settings") {
+                    handleContactsPermissionAction()
+                }
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+                .frame(minHeight: 44)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .memoryCard(cornerRadius: 26)
+    }
+
+    private var contactsEmptyState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "person.crop.circle.badge.checkmark")
+                .font(.system(size: 42, weight: .black))
+                .foregroundStyle(AppPalette.acid)
+                .shadow(color: AppPalette.acid.opacity(0.48), radius: 18)
+            Text("No Duplicate Contacts Found")
+                .font(.system(.title3, weight: .black).width(.compressed))
+                .foregroundStyle(AppPalette.primaryText)
+            Text("Your contacts look organized. We did not find any duplicate contact groups to review.")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(AppPalette.mutedText)
+                .multilineTextAlignment(.center)
+                .lineSpacing(2)
+            Button("Scan Again") {
+                Task { await viewModel.startSmartScan() }
+            }
+            .font(.headline.weight(.black))
+            .foregroundStyle(AppPalette.ink)
+            .frame(maxWidth: .infinity)
+            .frame(height: 54)
+            .background(AppPalette.actionGradient, in: .rect(cornerRadius: 27, style: .continuous))
+            .shadow(color: AppPalette.acid.opacity(0.24), radius: 16, y: 9)
+            .buttonStyle(PremiumPressButtonStyle())
+        }
+        .padding(22)
+        .memoryCard(cornerRadius: 30)
+    }
+
+    private var contactsSafetyCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "checkmark.shield.fill")
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.ink)
+                .frame(width: 44, height: 44)
+                .background(AppPalette.actionGradient, in: .circle)
+                .shadow(color: AppPalette.acid.opacity(0.22), radius: 12, y: 7)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Safe contacts cleanup")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                Text("Recommended keeps are pinned. Tap any selected contact to keep it instead. Nothing merges or deletes automatically.")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppPalette.mutedText)
+            }
+            Spacer()
+        }
+        .padding(16)
+        .memoryCard(cornerRadius: 24)
+    }
+
+    private var contactsActionBar: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("\(selectedContactIDs.count.compactCountFormatted) selected")
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                Spacer()
+                Text("\(selectedContactIDs.count.compactCountFormatted) Cleanup Actions")
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+                    .contentTransition(.numericText())
+            }
+
+            Button {
+                isShowingContactConfirmation = true
+            } label: {
+                Label("Review & Merge", systemImage: "person.2.fill")
+                    .font(.headline.weight(.black))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 56)
+                    .foregroundStyle(AppPalette.ink)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 28, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(AppPalette.primaryText.opacity(0.20), lineWidth: 1) }
+                    .shadow(color: AppPalette.acid.opacity(0.26), radius: 18, y: 10)
+            }
+            .buttonStyle(PremiumPressButtonStyle())
+            .disabled(selectedContactIDs.isEmpty || !viewModel.contactAccess.canRead)
+            .opacity((selectedContactIDs.isEmpty || !viewModel.contactAccess.canRead) ? 0.46 : 1)
+
+            Button("Keep everything") {
+                withAnimation(.snappy) {
+                    selectedContactIDs.removeAll()
+                }
+            }
+            .font(.footnote.weight(.black))
+            .foregroundStyle(AppPalette.acid)
+            .frame(minHeight: 44)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+        .background(AppPalette.background.opacity(0.88))
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(AppPalette.brightStroke.opacity(0.32))
+                .frame(height: 1)
+        }
+    }
+
     private var previewBinding: Binding<Bool> {
         Binding(
             get: { previewTile != nil },
@@ -357,6 +608,16 @@ struct ReviewSheetView: View {
                 if !isPresented { previewTile = nil }
             }
         )
+    }
+
+    private var isContactsCluster: Bool {
+        cluster.kind == .contacts
+    }
+
+    private var navigationTitle: String {
+        if isContactsCluster { return "Contacts Cleanup" }
+        if cluster.kind == .similar { return "Similar Photos" }
+        return cluster.title
     }
 
     private var displayTiles: [PhotoTile] {
@@ -388,6 +649,18 @@ struct ReviewSheetView: View {
 
     private var hasNoRealResults: Bool {
         (cluster.kind == .similar || cluster.kind == .duplicates) && cluster.photoGroups.isEmpty && cluster.reclaimableMB == 0
+    }
+
+    private var recommendedContactCleanupIDs: Set<String> {
+        Set(cluster.contactGroups.flatMap { group in
+            group.contacts.filter { !$0.isKeeper && !$0.isProtected }.map(\.id)
+        })
+    }
+
+    private var contactsSummarySubtitle: String {
+        if !viewModel.contactAccess.canRead { return viewModel.contactAccess.displayMessage }
+        if cluster.contactGroups.isEmpty { return cluster.subtitle }
+        return "\(cluster.contactGroups.count) groups found. Best contact cards are protected and cleanup actions are selected."
     }
 
     private var summarySubtitle: String {
@@ -426,6 +699,189 @@ struct ReviewSheetView: View {
     private func openPhotoSettings() {
         guard let settingsURL = URL(string: UIApplication.openSettingsURLString) else { return }
         UIApplication.shared.open(settingsURL)
+    }
+
+    private func handleContactsPermissionAction() {
+        if viewModel.contactAccess == .notDetermined {
+            Task {
+                viewModel.contactAccess = await ContactCleanupService.requestAccess()
+                if viewModel.contactAccess.canRead {
+                    await viewModel.startSmartScan()
+                }
+            }
+            return
+        }
+
+        guard let settingsURL = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(settingsURL)
+    }
+}
+
+private struct ContactCleanupGroupView: View {
+    let group: ContactCleanupGroup
+    @Binding var selectedContactIDs: Set<String>
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(group.title)
+                        .font(.system(.headline, weight: .black).width(.condensed))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Text(group.subtitle)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppPalette.mutedText)
+                }
+                Spacer()
+                Text(group.suggestedAction)
+                    .font(.caption2.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(AppPalette.elevatedBase.opacity(0.72), in: .capsule)
+                    .overlay { Capsule().stroke(AppPalette.brightStroke.opacity(0.58), lineWidth: 1) }
+            }
+
+            LazyVStack(spacing: 10) {
+                ForEach(group.contacts) { contact in
+                    Button {
+                        toggle(contact)
+                    } label: {
+                        ContactCleanupRowView(contact: contact, isSelected: selectedContactIDs.contains(contact.id))
+                    }
+                    .buttonStyle(PremiumPressButtonStyle())
+                    .disabled(contact.isKeeper || contact.isProtected)
+                    .accessibilityLabel(contact.isKeeper ? "Recommended keep contact" : "Toggle contact cleanup action")
+                }
+            }
+        }
+        .padding(15)
+        .background(AppPalette.elevatedBase.opacity(0.54), in: .rect(cornerRadius: 26, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .stroke(AppPalette.border.opacity(0.56), lineWidth: 1)
+        }
+        .shadow(color: AppPalette.background.opacity(0.42), radius: 14, y: 8)
+    }
+
+    private func toggle(_ contact: ContactCleanupItem) {
+        guard !contact.isKeeper, !contact.isProtected else { return }
+        withAnimation(.snappy(duration: 0.18)) {
+            if selectedContactIDs.contains(contact.id) {
+                selectedContactIDs.remove(contact.id)
+            } else {
+                selectedContactIDs.insert(contact.id)
+            }
+        }
+    }
+}
+
+private struct ContactCleanupRowView: View {
+    let contact: ContactCleanupItem
+    let isSelected: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            avatar
+
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 8) {
+                    Text(contact.displayName)
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.primaryText)
+                        .lineLimit(1)
+                    if contact.isKeeper {
+                        Text("Best Result")
+                            .font(.system(size: 10, weight: .black, design: .rounded))
+                            .foregroundStyle(AppPalette.ink)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(AppPalette.actionGradient, in: .capsule)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 3) {
+                    if let phoneNumber = contact.phoneNumber {
+                        Label(phoneNumber, systemImage: "phone.fill")
+                    }
+                    if let emailAddress = contact.emailAddress {
+                        Label(emailAddress, systemImage: "envelope.fill")
+                    }
+                    if let organization = contact.organization {
+                        Label(organization, systemImage: "building.2.fill")
+                    }
+                    if contact.phoneNumber == nil && contact.emailAddress == nil && contact.organization == nil {
+                        Label(contact.cleanupAction, systemImage: "exclamationmark.triangle.fill")
+                    }
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(AppPalette.mutedText)
+                .lineLimit(1)
+
+                badgeRow
+            }
+
+            Spacer(minLength: 4)
+
+            if !contact.isKeeper {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3.weight(.black))
+                    .foregroundStyle(isSelected ? AppPalette.acid : AppPalette.secondaryText)
+                    .symbolEffect(.pulse, value: isSelected)
+                    .shadow(color: isSelected ? AppPalette.acid.opacity(0.50) : AppPalette.background.opacity(0.40), radius: 8)
+            }
+        }
+        .padding(13)
+        .background(contact.isKeeper ? AppPalette.acid.opacity(0.12) : AppPalette.background.opacity(0.50), in: .rect(cornerRadius: 22, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(contact.isKeeper ? AppPalette.acid : (isSelected ? AppPalette.acid : AppPalette.border.opacity(0.54)), lineWidth: (isSelected || contact.isKeeper) ? 2 : 1)
+        }
+        .shadow(color: (isSelected || contact.isKeeper) ? AppPalette.acid.opacity(0.17) : .black.opacity(0.22), radius: (isSelected || contact.isKeeper) ? 14 : 8, y: 6)
+        .scaleEffect(isSelected ? 1.006 : 1)
+        .contentShape(.rect(cornerRadius: 22, style: .continuous))
+        .animation(.snappy(duration: 0.18), value: isSelected)
+    }
+
+    private var avatar: some View {
+        ZStack {
+            Circle()
+                .fill(contact.isKeeper ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.acid.opacity(0.22), AppPalette.elevatedBase.opacity(0.88)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 50, height: 50)
+                .overlay { Circle().stroke(AppPalette.brightStroke.opacity(contact.isKeeper ? 0.90 : 0.52), lineWidth: 1) }
+                .shadow(color: AppPalette.acid.opacity(contact.isKeeper ? 0.28 : 0.10), radius: 12, y: 6)
+            Text(contact.initials)
+                .font(.headline.weight(.black))
+                .foregroundStyle(contact.isKeeper ? AppPalette.ink : AppPalette.primaryText)
+        }
+    }
+
+    @ViewBuilder
+    private var badgeRow: some View {
+        if !contact.badges.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 5) {
+                    ForEach(Array(contact.badges.prefix(3)), id: \.self) { badge in
+                        badgeView(badge)
+                    }
+                }
+                HStack(spacing: 5) {
+                    ForEach(Array(contact.badges.prefix(2)), id: \.self) { badge in
+                        badgeView(badge)
+                    }
+                }
+            }
+        }
+    }
+
+    private func badgeView(_ badge: String) -> some View {
+        Text(badge)
+            .font(.system(size: 9, weight: .black, design: .rounded))
+            .foregroundStyle(AppPalette.primaryText)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(AppPalette.background.opacity(0.76), in: .capsule)
+            .overlay { Capsule().stroke(AppPalette.border.opacity(0.48), lineWidth: 1) }
     }
 }
 

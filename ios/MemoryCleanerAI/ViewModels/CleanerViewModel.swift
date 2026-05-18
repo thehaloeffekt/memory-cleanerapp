@@ -7,11 +7,14 @@ final class CleanerViewModel {
     var selectedTab: CleanerTab = .clean
     var phase: CleanerPhase = .idle
     var access: PhotoLibraryAccess = PhotoLibraryService.currentAccess()
+    var contactAccess: ContactAccess = ContactCleanupService.currentAccess()
     var snapshot: PhotoLibrarySnapshot = .demo
     var scanProgress: Double = 0
     var scanStageText: String = PhotoScanStage.readingLibrary.rawValue
     var scannedPhotoCount: Int = 0
     var totalPhotoScanCount: Int = 0
+    var scannedContactCount: Int = 0
+    var totalContactScanCount: Int = 0
     var selectedCluster: CleanerCluster?
     var reviewedClusterIDs: Set<String> = []
     var protectedMemoryIDs: Set<String> = ["vacation", "family"]
@@ -52,6 +55,10 @@ final class CleanerViewModel {
 
     var scanProgressDetail: String {
         guard isScanning else { return access.displayMessage }
+        if totalContactScanCount > 0 || scanStageText.localizedCaseInsensitiveContains("contact") || scanStageText.localizedCaseInsensitiveContains("duplicate names") || scanStageText.localizedCaseInsensitiveContains("phone numbers") || scanStageText.localizedCaseInsensitiveContains("email addresses") {
+            guard totalContactScanCount > 0 else { return scanStageText }
+            return "\(scanStageText) • \(scannedContactCount.compactCountFormatted)/\(totalContactScanCount.compactCountFormatted)"
+        }
         guard totalPhotoScanCount > 0 else { return scanStageText }
         return "\(scanStageText) • \(scannedPhotoCount.compactCountFormatted)/\(totalPhotoScanCount.compactCountFormatted)"
     }
@@ -63,6 +70,7 @@ final class CleanerViewModel {
 
     func refreshAccess() {
         access = PhotoLibraryService.currentAccess()
+        contactAccess = ContactCleanupService.currentAccess()
     }
 
     func prepareForLaunch() async {
@@ -70,7 +78,12 @@ final class CleanerViewModel {
         guard access.canRead else { return }
 
         snapshot = await PhotoLibraryService.makeSnapshotAsync()
-        clusters = await PhotoLibraryService.makeLiveClustersAsync(from: CleanerCluster.samples)
+        var launchClusters = await PhotoLibraryService.makeLiveClustersAsync(from: CleanerCluster.samples)
+        let contactCluster = ContactCleanupService.makeCluster(from: ContactScanResult(summary: .empty, groups: []), access: contactAccess)
+        if !launchClusters.contains(where: { $0.kind == .contacts }) {
+            launchClusters.append(contactCluster)
+        }
+        clusters = launchClusters
         PhotoLibraryService.preheatThumbnails(for: clusters)
         phase = .ready
     }
@@ -82,6 +95,8 @@ final class CleanerViewModel {
         scanStageText = PhotoScanStage.readingLibrary.rawValue
         scannedPhotoCount = 0
         totalPhotoScanCount = 0
+        scannedContactCount = 0
+        totalContactScanCount = 0
         pulseSeed += 1
 
         if access == .notDetermined {
@@ -90,7 +105,13 @@ final class CleanerViewModel {
             access = PhotoLibraryService.currentAccess()
         }
 
-        guard access.canRead else {
+        if contactAccess == .notDetermined {
+            contactAccess = await ContactCleanupService.requestAccess()
+        } else {
+            contactAccess = ContactCleanupService.currentAccess()
+        }
+
+        guard access.canRead || contactAccess.canRead else {
             phase = .idle
             scanProgress = 0
             return
@@ -99,16 +120,38 @@ final class CleanerViewModel {
         phase = .scanning
         scanProgress = 0.04
 
-        let result = await PhotoLibraryService.scanFullLibrary { [weak self] progress in
-            guard let self else { return }
-            self.scanStageText = progress.stage.rawValue
-            self.scannedPhotoCount = progress.scannedCount
-            self.totalPhotoScanCount = progress.totalCount
-            self.scanProgress = progress.progress
+        let photoResult: PhotoLibraryScanResult
+        if access.canRead {
+            photoResult = await PhotoLibraryService.scanFullLibrary { [weak self] progress in
+                guard let self else { return }
+                self.scanStageText = progress.stage.rawValue
+                self.scannedPhotoCount = progress.scannedCount
+                self.totalPhotoScanCount = progress.totalCount
+                self.scanProgress = min(0.70, progress.progress * 0.70)
+            }
+        } else {
+            photoResult = PhotoLibraryScanResult(snapshot: snapshot, clusters: CleanerCluster.samples.filter { $0.kind != .contacts })
         }
 
-        snapshot = result.snapshot
-        clusters = result.clusters
+        scanStageText = ContactScanStage.readingContacts.rawValue
+        scanProgress = max(scanProgress, 0.72)
+
+        let contactResult: ContactScanResult
+        if contactAccess.canRead {
+            contactResult = await ContactCleanupService.scanAllContacts { [weak self] progress in
+                guard let self else { return }
+                self.scanStageText = progress.stage.rawValue
+                self.scannedContactCount = progress.scannedCount
+                self.totalContactScanCount = progress.totalCount
+                self.scanProgress = 0.70 + (progress.progress * 0.30)
+            }
+        } else {
+            contactResult = ContactScanResult(summary: .empty, groups: [])
+        }
+
+        let contactCluster = ContactCleanupService.makeCluster(from: contactResult, access: contactAccess)
+        snapshot = photoResult.snapshot
+        clusters = photoResult.clusters.filter { $0.kind != .contacts } + [contactCluster]
         reviewedClusterIDs.removeAll()
         PhotoLibraryService.preheatThumbnails(for: clusters)
         scanProgress = 1
@@ -139,6 +182,8 @@ final class CleanerViewModel {
         scanStageText = PhotoScanStage.readingLibrary.rawValue
         scannedPhotoCount = 0
         totalPhotoScanCount = 0
+        scannedContactCount = 0
+        totalContactScanCount = 0
         pulseSeed += 1
     }
 

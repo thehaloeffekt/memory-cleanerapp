@@ -6,4 +6,5 @@ nonisolated enum ClusterKind: String, Sendable, Hashable {
     case screenshots
     case blurry
     case videos
+    case contacts
 }

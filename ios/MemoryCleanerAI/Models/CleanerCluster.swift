@@ -10,6 +10,8 @@ nonisolated struct CleanerCluster: Identifiable, Hashable, Sendable {
     let confidence: Double
     let tiles: [PhotoTile]
     let photoGroups: [CleanerPhotoGroup]
+    let contactGroups: [ContactCleanupGroup]
+    let contactsSummary: ContactsScanSummary
 
     init(
         id: String,
@@ -20,7 +22,9 @@ nonisolated struct CleanerCluster: Identifiable, Hashable, Sendable {
         reclaimableMB: Int,
         confidence: Double,
         tiles: [PhotoTile],
-        photoGroups: [CleanerPhotoGroup] = []
+        photoGroups: [CleanerPhotoGroup] = [],
+        contactGroups: [ContactCleanupGroup] = [],
+        contactsSummary: ContactsScanSummary = .empty
     ) {
         self.id = id
         self.kind = kind
@@ -31,6 +35,8 @@ nonisolated struct CleanerCluster: Identifiable, Hashable, Sendable {
         self.confidence = confidence
         self.tiles = tiles
         self.photoGroups = photoGroups
+        self.contactGroups = contactGroups
+        self.contactsSummary = contactsSummary
     }
 
     static let samples: [CleanerCluster] = [
@@ -83,6 +89,16 @@ nonisolated struct CleanerCluster: Identifiable, Hashable, Sendable {
             reclaimableMB: 4170,
             confidence: 0.89,
             tiles: PhotoTile.makeSet(prefix: "video", symbols: ["video.fill", "play.rectangle.fill", "film.stack.fill", "waveform", "livephoto"], keeperIndex: 3)
+        ),
+        CleanerCluster(
+            id: "duplicate-contacts",
+            kind: .contacts,
+            title: "Duplicate Contacts",
+            subtitle: "Find duplicate, incomplete, and empty contact cards",
+            itemCount: 0,
+            reclaimableMB: 0,
+            confidence: 0.0,
+            tiles: PhotoTile.makeSet(prefix: "contacts", symbols: ["person.2.fill", "phone.fill", "envelope.fill", "person.crop.circle.badge.checkmark", "checkmark.shield.fill"], keeperIndex: 3)
         )
     ]
 }

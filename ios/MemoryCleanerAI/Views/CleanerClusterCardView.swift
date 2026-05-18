@@ -33,9 +33,9 @@ struct CleanerClusterCardView: View, Equatable {
                         .lineLimit(2)
 
                     HStack(spacing: 8) {
-                        Label("\(cluster.itemCount.compactCountFormatted)", systemImage: "photo.fill")
+                        Label("\(cluster.itemCount.compactCountFormatted)", systemImage: cluster.kind == .contacts ? "person.crop.circle.fill" : "photo.fill")
                         Text("•")
-                        Text(cluster.reclaimableMB.storageFormatted)
+                        Text(cluster.kind == .contacts ? "\(cluster.contactsSummary.cleanupActionCount.compactCountFormatted) actions" : cluster.reclaimableMB.storageFormatted)
                         Text("•")
                         Text(cluster.confidence.formatted(.percent.precision(.fractionLength(0))))
                     }
@@ -102,6 +102,8 @@ struct CleanerClusterCardView: View, Equatable {
             "camera.filters"
         case .videos:
             "play.rectangle.fill"
+        case .contacts:
+            "person.2.fill"
         }
     }
 
@@ -117,6 +119,8 @@ struct CleanerClusterCardView: View, Equatable {
             AppPalette.acid.opacity(0.88)
         case .videos:
             AppPalette.amberShadow
+        case .contacts:
+            AppPalette.acid
         }
     }
 }
