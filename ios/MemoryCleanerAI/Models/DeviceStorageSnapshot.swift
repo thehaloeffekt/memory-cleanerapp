@@ -47,11 +47,11 @@ nonisolated struct DeviceStorageSnapshot: Hashable, Sendable {
     var storageHealthTitle: String {
         guard let usedFraction else { return "Not available" }
         switch usedFraction {
-        case ..<0.50:
+        case ...0.50:
+            return "Excellent"
+        case ...0.70:
             return "Good"
-        case ..<0.75:
-            return "Moderate"
-        case ..<0.90:
+        case ...0.90:
             return "Needs Attention"
         default:
             return "Almost Full"
