@@ -41,24 +41,30 @@ struct InsightsView: View {
 
     private var deviceOverviewHeroCard: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 10) {
-                Image(systemName: "iphone.gen3")
-                    .font(.headline.weight(.black))
-                    .foregroundStyle(AppPalette.acid)
-                    .frame(width: 30, height: 30)
-                    .background(AppPalette.acid.opacity(0.10), in: .rect(cornerRadius: 10, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(AppPalette.acid.opacity(0.38), lineWidth: 1)
-                    }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Image(systemName: "iphone.gen3")
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.acid)
+                        .frame(width: 30, height: 30)
+                        .background(AppPalette.acid.opacity(0.10), in: .rect(cornerRadius: 10, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(AppPalette.acid.opacity(0.38), lineWidth: 1)
+                        }
 
-                Text("Device Overview")
-                    .font(.caption.weight(.black))
-                    .kerning(1.8)
-                    .textCase(.uppercase)
-                    .foregroundStyle(AppPalette.acid)
+                    Text("Device Overview")
+                        .font(.caption.weight(.black))
+                        .kerning(1.8)
+                        .textCase(.uppercase)
+                        .foregroundStyle(AppPalette.acid)
 
-                Spacer(minLength: 0)
+                    Spacer(minLength: 0)
+                }
+
+                Text("Current storage status for your device")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(AppPalette.mutedText)
             }
 
             ViewThatFits(in: .horizontal) {
@@ -66,13 +72,13 @@ struct InsightsView: View {
                     deviceStatColumn
                         .frame(maxWidth: .infinity, alignment: .leading)
                     deviceGraphicPanel
-                        .frame(width: 178, height: 216)
+                        .frame(width: 190, height: 226)
                 }
 
                 VStack(alignment: .leading, spacing: 18) {
                     deviceGraphicPanel
                         .frame(maxWidth: .infinity)
-                        .frame(height: 218)
+                        .frame(height: 228)
                     deviceStatColumn
                 }
             }
@@ -116,6 +122,8 @@ struct InsightsView: View {
                 legendRow(color: AppPalette.mutedIcon.opacity(0.70), title: "Available", value: deviceStorage.availableText)
             }
 
+            heroStorageBar
+
             Divider()
                 .background(AppPalette.divider.opacity(0.55))
 
@@ -144,6 +152,39 @@ struct InsightsView: View {
         }
     }
 
+    private var heroStorageBar: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            GeometryReader { proxy in
+                let progress = CGFloat(deviceStorage.usedFraction ?? 0)
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(AppPalette.divider.opacity(0.46))
+                    Capsule()
+                        .fill(AppPalette.actionGradient)
+                        .frame(width: max(8, proxy.size.width * progress))
+                        .shadow(color: AppPalette.acid.opacity(0.36), radius: 10)
+                }
+            }
+            .frame(height: 8)
+
+            HStack(spacing: 8) {
+                Text(deviceStorage.storageSummaryText)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                Spacer(minLength: 6)
+                Text("\(deviceStorage.freePercentText) free")
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText.opacity(0.90))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Storage bar. \(deviceStorage.storageSummaryText). \(deviceStorage.freePercentText) free.")
+    }
+
     private var deviceGraphicPanel: some View {
         ZStack {
             ForEach(0..<18, id: \.self) { index in
@@ -156,11 +197,11 @@ struct InsightsView: View {
                     .offset(x: cos(angle) * radius + 18, y: sin(angle) * radius - 10)
             }
 
-            StorageRingView(progress: deviceStorage.usedFraction ?? 0, lineWidth: 17, size: 178, tint: AppPalette.acid)
+            StorageRingView(progress: deviceStorage.usedFraction ?? 0, lineWidth: 18, size: 190, tint: AppPalette.acid)
                 .shadow(color: AppPalette.acid.opacity(0.30), radius: 28)
 
             deviceIllustration
-                .frame(width: 86, height: 154)
+                .frame(width: 94, height: 166)
                 .offset(x: 12)
 
             VStack(spacing: 2) {
@@ -274,7 +315,7 @@ struct InsightsView: View {
             return "gauge.with.dots.needle.50percent"
         case "Needs Attention":
             return "exclamationmark.circle.fill"
-        case "Nearly Full":
+        case "Almost Full":
             return "exclamationmark.triangle.fill"
         default:
             return "questionmark.circle.fill"
@@ -339,8 +380,8 @@ struct InsightsView: View {
             InsightMediaMetric(id: "photos", title: "Photos", value: viewModel.snapshot.imageCount.compactCountFormatted, iconName: "photo.on.rectangle.angled"),
             InsightMediaMetric(id: "videos", title: "Videos", value: videoCountText, iconName: "video.fill"),
             InsightMediaMetric(id: "screenshots", title: "Screenshots", value: viewModel.snapshot.screenshotCount.compactCountFormatted, iconName: "iphone.gen3"),
+            InsightMediaMetric(id: "audio", title: "Audio Files", value: "Not available", iconName: "waveform"),
             InsightMediaMetric(id: "documents", title: "Documents", value: "Not available", iconName: "doc.text.fill"),
-            InsightMediaMetric(id: "apps", title: "Apps", value: "Not available", iconName: "square.grid.2x2.fill"),
             InsightMediaMetric(id: "other", title: "Other Data", value: "Not available", iconName: "externaldrive.fill")
         ]
     }
@@ -373,62 +414,34 @@ struct InsightsView: View {
     }
 
     private var cleanupOpportunityCard: some View {
-        HStack(alignment: .center, spacing: 16) {
-            ZStack {
-                StorageRingView(progress: cleanupOpportunityProgress, lineWidth: 2.5, size: 76, tint: AppPalette.acid)
-                Image(systemName: "wand.and.stars")
-                    .font(.system(size: 30, weight: .black))
-                    .foregroundStyle(AppPalette.acid)
-                    .shadow(color: AppPalette.acid.opacity(0.46), radius: 12)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 16) {
+                cleanupOpportunityIcon
+                cleanupOpportunityText
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                cleanupOpportunityAction
             }
-            .frame(width: 86, height: 86)
 
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Cleanup Opportunity")
-                    .font(.caption.weight(.black))
-                    .kerning(1.7)
-                    .textCase(.uppercase)
-                    .foregroundStyle(AppPalette.acid)
-                Text("We found space you can reclaim safely without losing important data.")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(AppPalette.mutedText)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            VStack(alignment: .trailing, spacing: 12) {
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(cleanupOpportunityValue)
-                        .font(.system(size: 34, weight: .black, design: .rounded).width(.compressed))
-                        .foregroundStyle(AppPalette.acid)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.60)
-                    Text("Reclaimable Space")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(AppPalette.mutedText)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.72)
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .center, spacing: 14) {
+                    cleanupOpportunityIcon
+                    cleanupOpportunityText
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-
-                Button {
-                    withAnimation(.snappy(duration: 0.22)) {
-                        viewModel.selectTab(.review)
+                HStack(alignment: .bottom, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(cleanupOpportunityValue)
+                            .font(.system(size: 34, weight: .black, design: .rounded).width(.compressed))
+                            .foregroundStyle(AppPalette.acid)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.60)
+                        Text("Reclaimable Space")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(AppPalette.mutedText)
                     }
-                } label: {
-                    HStack(spacing: 8) {
-                        Text("Review & Clean")
-                        Image(systemName: "chevron.right")
-                    }
-                    .font(.subheadline.weight(.black))
-                    .foregroundStyle(AppPalette.ink)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 42)
-                    .background(AppPalette.actionGradient, in: .capsule)
-                    .shadow(color: AppPalette.acid.opacity(0.30), radius: 16, y: 8)
+                    Spacer(minLength: 10)
+                    reviewAndCleanButton
                 }
-                .buttonStyle(PremiumPressButtonStyle())
-                .accessibilityLabel("Review and clean")
             }
         }
         .padding(18)
@@ -447,11 +460,76 @@ struct InsightsView: View {
         }
     }
 
+    private var cleanupOpportunityIcon: some View {
+        ZStack {
+            StorageRingView(progress: cleanupOpportunityProgress, lineWidth: 2.5, size: 76, tint: AppPalette.acid)
+            Image(systemName: "wand.and.stars")
+                .font(.system(size: 30, weight: .black))
+                .foregroundStyle(AppPalette.acid)
+                .shadow(color: AppPalette.acid.opacity(0.46), radius: 12)
+        }
+        .frame(width: 86, height: 86)
+    }
+
+    private var cleanupOpportunityText: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Cleanup Opportunity")
+                .font(.caption.weight(.black))
+                .kerning(1.7)
+                .textCase(.uppercase)
+                .foregroundStyle(AppPalette.acid)
+            Text("We found space you can reclaim safely without losing important data.")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(AppPalette.mutedText)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var cleanupOpportunityAction: some View {
+        VStack(alignment: .trailing, spacing: 12) {
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(cleanupOpportunityValue)
+                    .font(.system(size: 34, weight: .black, design: .rounded).width(.compressed))
+                    .foregroundStyle(AppPalette.acid)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.60)
+                Text("Reclaimable Space")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+            }
+            reviewAndCleanButton
+        }
+    }
+
+    private var reviewAndCleanButton: some View {
+        Button {
+            withAnimation(.snappy(duration: 0.22)) {
+                viewModel.selectTab(.review)
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Text("Review & Clean")
+                Image(systemName: "chevron.right")
+            }
+            .font(.subheadline.weight(.black))
+            .foregroundStyle(AppPalette.ink)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 42)
+            .background(AppPalette.actionGradient, in: .capsule)
+            .shadow(color: AppPalette.acid.opacity(0.30), radius: 16, y: 8)
+        }
+        .buttonStyle(PremiumPressButtonStyle())
+        .accessibilityLabel("Review and clean")
+    }
+
     private var nonRedundantInsightCards: some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
             supportCard(title: "Last Scan", value: lastScanText, iconName: "clock.fill")
             supportCard(title: "Best Next Step", value: bestNextStepText, iconName: "target")
-            supportCard(title: "Protected Items", value: "Favorites and protected memories stay guarded.", iconName: "shield.fill")
+            supportCard(title: "Storage Trend", value: storageTrendText, iconName: "chart.line.uptrend.xyaxis")
             supportCard(title: "Private by Design", value: "Nothing is deleted automatically.", iconName: "lock.fill")
         }
     }
@@ -523,6 +601,11 @@ struct InsightsView: View {
     private var lastScanText: String {
         guard let lastScanDate = viewModel.lastScanDate else { return "Not scanned yet" }
         return lastScanDate.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    private var storageTrendText: String {
+        guard viewModel.lastScanDate != nil else { return "Track changes after your next scan." }
+        return "Compare your cleanup wins after the next scan."
     }
 
     private var bestNextStepText: String {

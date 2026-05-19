@@ -54,7 +54,7 @@ nonisolated struct DeviceStorageSnapshot: Hashable, Sendable {
         case ..<0.90:
             return "Needs Attention"
         default:
-            return "Nearly Full"
+            return "Almost Full"
         }
     }
 
