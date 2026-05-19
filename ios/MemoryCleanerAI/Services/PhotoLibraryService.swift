@@ -55,7 +55,8 @@ nonisolated enum PhotoLibraryService {
         for (index, asset) in assets.enumerated() {
             if Task.isCancelled { break }
 
-            guard let analysis = thumbnailAnalysis(for: asset) else {
+            let validation = MediaReviewValidationService.validatePhotoAsset(asset)
+            guard validation.isValid, let analysis = thumbnailAnalysis(for: asset) else {
                 skippedUnavailableCount += 1
                 continue
             }
@@ -180,7 +181,7 @@ nonisolated enum PhotoLibraryService {
         let options = PHImageRequestOptions()
         options.deliveryMode = .opportunistic
         options.resizeMode = .fast
-        options.isNetworkAccessAllowed = true
+        options.isNetworkAccessAllowed = false
         options.isSynchronous = false
 
         thumbnailCachingManager.startCachingImages(
@@ -214,8 +215,7 @@ nonisolated enum PhotoLibraryService {
         })
         guard !identifiersByTileID.isEmpty else { return [] }
 
-        let assets = imageAssets(withLocalIdentifiers: Array(identifiersByTileID.values))
-        let accessibleAssetIDs = Set(assets.filter(isPhotoAssetDisplayable).map(\.localIdentifier))
+        let accessibleAssetIDs = MediaReviewValidationService.reviewablePhotoIdentifiers(from: Array(identifiersByTileID.values))
         return Set(identifiersByTileID.compactMap { tileID, assetIdentifier in
             accessibleAssetIDs.contains(assetIdentifier) ? tileID : nil
         })
@@ -226,7 +226,7 @@ nonisolated enum PhotoLibraryService {
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
         options.includeHiddenAssets = false
         options.includeAllBurstAssets = true
-        options.includeAssetSourceTypes = [.typeUserLibrary, .typeCloudShared, .typeiTunesSynced]
+        options.includeAssetSourceTypes = [.typeUserLibrary]
 
         let result = PHAsset.fetchAssets(with: .image, options: options)
         var assets: [PHAsset] = []
@@ -667,19 +667,11 @@ nonisolated enum PhotoLibraryService {
     }
 
     private static func thumbnailAnalysis(for asset: PHAsset) -> PhotoThumbnailAnalysis? {
-        let localThumbnail = requestThumbnail(for: asset, targetSize: CGSize(width: 40, height: 40), networkAccessAllowed: false)
-        let thumbnail = localThumbnail
-            ?? requestThumbnail(for: asset, targetSize: CGSize(width: 40, height: 40), networkAccessAllowed: true)
-            ?? requestThumbnail(for: asset, targetSize: CGSize(width: 24, height: 24), networkAccessAllowed: true)
+        let thumbnail = requestThumbnail(for: asset, targetSize: CGSize(width: 40, height: 40), networkAccessAllowed: false)
+            ?? requestThumbnail(for: asset, targetSize: CGSize(width: 24, height: 24), networkAccessAllowed: false)
 
         guard let thumbnail else { return nil }
         return PhotoThumbnailAnalysis(visualHash: averageHash(for: thumbnail), focusScore: focusScore(for: thumbnail))
-    }
-
-    private static func isPhotoAssetDisplayable(_ asset: PHAsset) -> Bool {
-        requestThumbnail(for: asset, targetSize: CGSize(width: 30, height: 30), networkAccessAllowed: false) != nil
-            || requestThumbnail(for: asset, targetSize: CGSize(width: 30, height: 30), networkAccessAllowed: true) != nil
-            || requestThumbnail(for: asset, targetSize: CGSize(width: 18, height: 18), networkAccessAllowed: true) != nil
     }
 
     private static func requestThumbnail(for asset: PHAsset, targetSize: CGSize, networkAccessAllowed: Bool) -> UIImage? {
@@ -818,20 +810,21 @@ nonisolated enum PhotoLibraryService {
     private static func previewAssetIdentifiers(for kind: ClusterKind, limit: Int) -> [String] {
         switch kind {
         case .duplicates:
-            fetchAssetIdentifiers(mediaType: .image, limit: limit, offset: 0)
+            fetchAssetIdentifiers(mediaType: .image, limit: limit, offset: 0, requireReviewableAsset: true)
         case .similar:
-            fetchAssetIdentifiers(mediaType: .image, limit: limit, offset: 5)
+            fetchAssetIdentifiers(mediaType: .image, limit: limit, offset: 5, requireReviewableAsset: true)
         case .screenshots:
             fetchAssetIdentifiers(
                 mediaType: .image,
                 predicate: NSPredicate(format: "(mediaSubtype & %d) != 0", PHAssetMediaSubtype.photoScreenshot.rawValue),
                 limit: limit,
-                offset: 0
+                offset: 0,
+                requireReviewableAsset: true
             )
         case .blurry:
-            fetchAssetIdentifiers(mediaType: .image, limit: limit, offset: 10)
+            fetchAssetIdentifiers(mediaType: .image, limit: limit, offset: 10, requireReviewableAsset: true)
         case .videos, .compressedVideos:
-            fetchAssetIdentifiers(mediaType: .video, limit: limit, offset: 0)
+            fetchAssetIdentifiers(mediaType: .video, limit: limit, offset: 0, requireReviewableAsset: true)
         case .contacts:
             []
         }
@@ -841,7 +834,8 @@ nonisolated enum PhotoLibraryService {
         mediaType: PHAssetMediaType,
         predicate: NSPredicate? = nil,
         limit: Int,
-        offset: Int
+        offset: Int,
+        requireReviewableAsset: Bool = false
     ) -> [String] {
         guard limit > 0 else { return [] }
 
@@ -854,9 +848,20 @@ nonisolated enum PhotoLibraryService {
         var identifiers: [String] = []
         identifiers.reserveCapacity(limit)
 
-        result.enumerateObjects { asset, index, stop in
-            guard index >= offset else { return }
+        var matchedIndex = 0
+        result.enumerateObjects { asset, _, stop in
+            if requireReviewableAsset {
+                let isValid = mediaType == .image
+                    ? MediaReviewValidationService.validatePhotoAsset(asset).isValid
+                    : MediaReviewValidationService.validateVideoAsset(asset).isValid
+                guard isValid else { return }
+            }
+            guard matchedIndex >= offset else {
+                matchedIndex += 1
+                return
+            }
             identifiers.append(asset.localIdentifier)
+            matchedIndex += 1
 
             if identifiers.count >= limit {
                 stop.pointee = true

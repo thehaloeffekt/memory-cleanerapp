@@ -20,7 +20,8 @@ nonisolated enum VideoLibraryService {
 
             for (index, asset) in assets.enumerated() {
                 if Task.isCancelled { break }
-                guard isVideoAssetDisplayable(asset) else {
+                let validation = MediaReviewValidationService.validateVideoAsset(asset)
+                guard validation.isValid else {
                     skippedUnavailableCount += 1
                     continue
                 }
@@ -57,13 +58,7 @@ nonisolated enum VideoLibraryService {
 
     static func accessibleVideoIdentifiers(from identifiers: [String]) -> Set<String> {
         guard !identifiers.isEmpty else { return [] }
-        let result = PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil)
-        var accessibleIdentifiers: Set<String> = []
-        result.enumerateObjects { asset, _, _ in
-            guard asset.mediaType == .video, isVideoAssetDisplayable(asset) else { return }
-            accessibleIdentifiers.insert(asset.localIdentifier)
-        }
-        return accessibleIdentifiers
+        return MediaReviewValidationService.reviewableVideoIdentifiers(from: identifiers)
     }
 
     static func makeCluster(from result: VideoScanResult, access: PhotoLibraryAccess) -> CleanerCluster {
@@ -122,7 +117,7 @@ nonisolated enum VideoLibraryService {
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         options.includeHiddenAssets = false
-        options.includeAssetSourceTypes = [.typeUserLibrary, .typeCloudShared, .typeiTunesSynced]
+        options.includeAssetSourceTypes = [.typeUserLibrary]
 
         let result = PHAsset.fetchAssets(with: .video, options: options)
         var assets: [PHAsset] = []
@@ -365,30 +360,6 @@ nonisolated enum VideoLibraryService {
         return String(format: "%d:%02d", minutes, seconds)
     }
 
-    private static func isVideoAssetDisplayable(_ asset: PHAsset) -> Bool {
-        requestVideoThumbnail(for: asset, targetSize: CGSize(width: 48, height: 48), networkAccessAllowed: false) != nil
-            || requestVideoThumbnail(for: asset, targetSize: CGSize(width: 48, height: 48), networkAccessAllowed: true) != nil
-            || requestVideoThumbnail(for: asset, targetSize: CGSize(width: 24, height: 24), networkAccessAllowed: true) != nil
-    }
-
-    private static func requestVideoThumbnail(for asset: PHAsset, targetSize: CGSize, networkAccessAllowed: Bool) -> UIImage? {
-        let options = PHImageRequestOptions()
-        options.deliveryMode = .fastFormat
-        options.resizeMode = .fast
-        options.isNetworkAccessAllowed = networkAccessAllowed
-        options.isSynchronous = true
-
-        var thumbnail: UIImage?
-        PHImageManager.default().requestImage(
-            for: asset,
-            targetSize: targetSize,
-            contentMode: .aspectFill,
-            options: options
-        ) { image, _ in
-            thumbnail = image
-        }
-        return thumbnail
-    }
 }
 
 nonisolated struct VideoScanResult: Sendable {

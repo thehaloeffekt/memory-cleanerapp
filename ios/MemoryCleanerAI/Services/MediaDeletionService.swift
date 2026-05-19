@@ -76,7 +76,13 @@ nonisolated enum MediaDeletionService {
 
         let availableTargets = uniqueTargets.filter { target in
             guard let asset = assetsByIdentifier[target.localIdentifier] else { return false }
-            return asset.mediaType == target.mediaType.photoKitType
+            guard asset.mediaType == target.mediaType.photoKitType else { return false }
+            switch target.mediaType {
+            case .photo:
+                return MediaReviewValidationService.validatePhotoAsset(asset).isValid
+            case .video:
+                return MediaReviewValidationService.validateVideoAsset(asset).isValid
+            }
         }
         var failedTargets = uniqueTargets.filter { target in
             !availableTargets.contains(where: { $0.localIdentifier == target.localIdentifier })

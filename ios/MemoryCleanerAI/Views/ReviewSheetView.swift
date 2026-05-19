@@ -29,6 +29,7 @@ struct ReviewSheetView: View {
     @State private var failedDeleteRequest: MediaDeletionRequest?
     @State private var isDeletingMedia: Bool = false
     @State private var deletedMediaAssetIDs: Set<String> = []
+    @State private var invalidMediaAssetIDs: Set<String> = []
     @State private var inaccessiblePhotoSkipCount: Int = 0
     @State private var compressionLevel: VideoCompressionLevel = .balanced
     @State private var activeSortOption: ReviewSortOption
@@ -103,7 +104,11 @@ struct ReviewSheetView: View {
                     onKeepPhoto: { keepPhoto(context) },
                     onSelectForDeletion: { selectPhotoForDeletion(from: context) },
                     onMakeBestResult: { makeBestResult(from: context) },
-                    onRequestDeleteBestResult: { requestBestResultDeletion(from: context) }
+                    onRequestDeleteBestResult: { requestBestResultDeletion(from: context) },
+                    onUnavailable: { assetIdentifier in
+                        markMediaUnavailable(assetIdentifier)
+                        previewPhotoContext = nil
+                    }
                 )
                 .presentationDetents([.large])
                 .presentationContentInteraction(.scrolls)
@@ -118,6 +123,10 @@ struct ReviewSheetView: View {
                     onToggleSelection: { toggle(video) },
                     onCompressionSaved: { result, moveOriginalToRecentlyDeleted in
                         viewModel.recordCompressedVideoResult(result, moveOriginalToRecentlyDeleted: moveOriginalToRecentlyDeleted)
+                    },
+                    onUnavailable: { assetIdentifier in
+                        markMediaUnavailable(assetIdentifier)
+                        previewVideo = nil
                     }
                 )
             }
@@ -267,6 +276,7 @@ struct ReviewSheetView: View {
             CompressionWakeLock.release("batch-compression")
         }
         .task(id: cluster.id) {
+            await validateVisibleMediaAssets()
             guard !isContactsCluster, !isVideoCluster, !isCompressedVideoCluster, rawDisplayTiles.contains(where: { $0.assetIdentifier != nil }) else {
                 isPhotoGridPreparing = false
                 return
@@ -276,6 +286,9 @@ struct ReviewSheetView: View {
             withAnimation(.smooth(duration: 0.22)) {
                 isPhotoGridPreparing = false
             }
+        }
+        .onChange(of: invalidMediaAssetIDs) { _, _ in
+            pruneInvalidSelections()
         }
     }
 
@@ -346,7 +359,7 @@ struct ReviewSheetView: View {
 
                 if !viewModel.access.canRead {
                     EmptyView()
-                } else if cluster.videoGroups.isEmpty {
+                } else if activeVideoGroups.isEmpty {
                     videoEmptyState
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 } else {
@@ -548,6 +561,9 @@ struct ReviewSheetView: View {
                     },
                     onToggleSelection: { tile in
                         toggle(tile, in: group)
+                    },
+                    onUnavailable: { assetIdentifier in
+                        markMediaUnavailable(assetIdentifier)
                     }
                 )
                 .contentReveal(delay: min(0.16, Double(index) * 0.018))
@@ -564,7 +580,10 @@ struct ReviewSheetView: View {
                     isUserKept: userKeptTileIDs.contains(tile.id) && !selectedTileIDs.contains(tile.id),
                     isSelected: selectedTileIDs.contains(tile.id),
                     onPreview: { previewPhotoContext = photoPreviewContext(for: tile, in: nil) },
-                    onToggleSelection: { toggle(tile) }
+                    onToggleSelection: { toggle(tile) },
+                    onUnavailable: { assetIdentifier in
+                        markMediaUnavailable(assetIdentifier)
+                    }
                 )
             }
         }
@@ -837,7 +856,10 @@ struct ReviewSheetView: View {
                     selectedVideoIDs: $selectedVideoIDs,
                     compressedOriginalIDs: compressedOriginalVideoIDs,
                     compressionLevel: compressionLevel,
-                    previewVideo: $previewVideo
+                    previewVideo: $previewVideo,
+                    onUnavailable: { assetIdentifier in
+                        markMediaUnavailable(assetIdentifier)
+                    }
                 )
                 .contentReveal(delay: min(0.16, Double(index) * 0.018))
             }
@@ -880,10 +902,10 @@ struct ReviewSheetView: View {
                 .font(.system(size: 42, weight: .black))
                 .foregroundStyle(AppPalette.acid)
                 .shadow(color: AppPalette.acid.opacity(0.48), radius: 18)
-            Text("No Large Videos Found")
+            Text("No Local Large Videos Found")
                 .font(.system(.title3, weight: .black).width(.compressed))
                 .foregroundStyle(AppPalette.primaryText)
-            Text("Your video library looks optimized. We did not find any large videos that need cleanup.")
+            Text("We did not find accessible local videos available on this device to review.")
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(AppPalette.mutedText)
                 .multilineTextAlignment(.center)
@@ -1370,11 +1392,15 @@ struct ReviewSheetView: View {
         return cluster.title
     }
 
+    private var excludedMediaAssetIDs: Set<String> {
+        deletedMediaAssetIDs.union(invalidMediaAssetIDs)
+    }
+
     private var rawDisplayTiles: [PhotoTile] {
         let tiles = cluster.photoGroups.isEmpty ? cluster.tiles : cluster.photoGroups.flatMap(\.tiles)
         return tiles.filter { tile in
-            guard let assetIdentifier = tile.assetIdentifier else { return true }
-            return !deletedMediaAssetIDs.contains(assetIdentifier)
+            guard let assetIdentifier = tile.assetIdentifier else { return false }
+            return !excludedMediaAssetIDs.contains(assetIdentifier)
         }
     }
 
@@ -1385,8 +1411,8 @@ struct ReviewSheetView: View {
     private var activePhotoGroups: [CleanerPhotoGroup] {
         cluster.photoGroups.compactMap { group in
             let remainingTiles = group.tiles.filter { tile in
-                guard let assetIdentifier = tile.assetIdentifier else { return true }
-                return !deletedMediaAssetIDs.contains(assetIdentifier)
+                guard let assetIdentifier = tile.assetIdentifier else { return false }
+                return !excludedMediaAssetIDs.contains(assetIdentifier)
             }
             switch cluster.kind {
             case .duplicates, .similar:
@@ -1413,7 +1439,7 @@ struct ReviewSheetView: View {
 
     private var activeVideoGroups: [VideoCleanupGroup] {
         cluster.videoGroups.compactMap { group in
-            let remainingVideos = group.videos.filter { !deletedMediaAssetIDs.contains($0.assetIdentifier) }
+            let remainingVideos = group.videos.filter { !excludedMediaAssetIDs.contains($0.assetIdentifier) }
             guard !remainingVideos.isEmpty else { return nil }
             return VideoCleanupGroup(id: group.id, title: group.title, subtitle: group.subtitle, videos: remainingVideos, suggestedAction: group.suggestedAction, confidence: group.confidence)
         }
@@ -1436,12 +1462,12 @@ struct ReviewSheetView: View {
     }
 
     private var recommendedKeepCount: Int {
-        let groupKeepCount = cluster.photoGroups.reduce(0) { $0 + $1.recommendedKeepCount }
+        let groupKeepCount = activePhotoGroups.reduce(0) { $0 + $1.recommendedKeepCount }
         if groupKeepCount > 0 { return groupKeepCount }
         if cluster.kind == .screenshots || cluster.kind == .blurry {
             return displayTiles.filter(\.isFavorite).count
         }
-        return cluster.tiles.filter(\.isKeeper).count
+        return displayTiles.filter(\.isKeeper).count
     }
 
     private var selectedStorageMB: Int {
@@ -1452,10 +1478,10 @@ struct ReviewSheetView: View {
 
     private var recommendedDeletionIDs: Set<String> {
         var ids = Set<String>()
-        if cluster.photoGroups.isEmpty {
+        if activePhotoGroups.isEmpty {
             ids.formUnion(displayTiles.filter { !$0.isKeeper && !$0.isFavorite }.map(\.id))
         } else {
-            for group in cluster.photoGroups {
+            for group in activePhotoGroups {
                 let keepID = effectiveKeeperID(for: group)
                 ids.formUnion(group.tiles.filter { tile in
                     tile.id != keepID && !tile.isFavorite && !userKeptPhotoIDs.contains(tile.id)
@@ -1467,12 +1493,12 @@ struct ReviewSheetView: View {
 
     private var userKeptTileIDs: Set<String> {
         var kept = userKeptPhotoIDs
-        for group in cluster.photoGroups {
+        for group in activePhotoGroups {
             if let keepID = effectiveKeeperID(for: group) {
                 kept.insert(keepID)
             }
         }
-        if cluster.photoGroups.isEmpty {
+        if activePhotoGroups.isEmpty {
             kept.formUnion(displayTiles.filter { $0.isKeeper || $0.isFavorite }.map(\.id))
         } else {
             kept.formUnion(displayTiles.filter(\.isFavorite).map(\.id))
@@ -1481,7 +1507,7 @@ struct ReviewSheetView: View {
     }
 
     private var hasNoRealResults: Bool {
-        (cluster.kind == .similar || cluster.kind == .duplicates || cluster.kind == .screenshots || cluster.kind == .blurry) && cluster.photoGroups.isEmpty && cluster.reclaimableMB == 0
+        (cluster.kind == .similar || cluster.kind == .duplicates || cluster.kind == .screenshots || cluster.kind == .blurry) && activePhotoGroups.isEmpty
     }
 
     private var allVideos: [VideoCleanupItem] {
@@ -1616,13 +1642,13 @@ struct ReviewSheetView: View {
     private var photoEmptyMessage: String {
         switch cluster.kind {
         case .duplicates:
-            "We did not find any identical photo copies in your library."
+            "We did not find any valid duplicate photo groups available on this device."
         case .screenshots:
-            "We did not find old screenshots, receipts, or confirmations to clean up."
+            "We did not find accessible screenshots, receipts, or confirmations to clean up."
         case .blurry:
-            "Your photos look sharp. We did not find low-focus images to review."
+            "We did not find accessible low-focus images available on this device to review."
         default:
-            "We did not find any similar photo groups to review."
+            "We did not find any valid similar photo groups available on this device."
         }
     }
 
@@ -2056,7 +2082,7 @@ struct ReviewSheetView: View {
     }
 
     private func toggle(_ tile: PhotoTile) {
-        guard !tile.isKeeper, !tile.isFavorite else { return }
+        guard !tile.isKeeper, !tile.isFavorite, isReviewable(tile) else { return }
         withAnimation(.snappy(duration: 0.18)) {
             if selectedTileIDs.contains(tile.id) {
                 selectedTileIDs.remove(tile.id)
@@ -2069,7 +2095,7 @@ struct ReviewSheetView: View {
     }
 
     private func toggle(_ tile: PhotoTile, in group: CleanerPhotoGroup?) {
-        guard !tile.isFavorite else { return }
+        guard !tile.isFavorite, isReviewable(tile) else { return }
         if let group, effectiveKeeperID(for: group) == tile.id { return }
         withAnimation(.snappy(duration: 0.18)) {
             if selectedTileIDs.contains(tile.id) {
@@ -2079,6 +2105,46 @@ struct ReviewSheetView: View {
                 userKeptPhotoIDs.remove(tile.id)
                 selectedTileIDs.insert(tile.id)
             }
+        }
+    }
+
+    private func isReviewable(_ tile: PhotoTile) -> Bool {
+        guard let assetIdentifier = tile.assetIdentifier else { return false }
+        return !excludedMediaAssetIDs.contains(assetIdentifier)
+    }
+
+    private func markMediaUnavailable(_ assetIdentifier: String) {
+        guard !assetIdentifier.isEmpty, !invalidMediaAssetIDs.contains(assetIdentifier) else { return }
+        withAnimation(.snappy(duration: 0.18)) {
+            invalidMediaAssetIDs.insert(assetIdentifier)
+        }
+        inaccessiblePhotoSkipCount += 1
+    }
+
+    private func pruneInvalidSelections() {
+        let validPhotoIDs = Set(displayTiles.map(\.id))
+        let validVideoIDs = Set(uniqueVideos.map(\.id))
+        selectedTileIDs = selectedTileIDs.intersection(validPhotoIDs)
+        selectedVideoIDs = selectedVideoIDs.intersection(validVideoIDs)
+        viewModel.savePhotoSelection(selectedTileIDs, for: cluster.id)
+        viewModel.saveVideoSelection(selectedVideoIDs, for: cluster.id)
+    }
+
+    private func validateVisibleMediaAssets() async {
+        guard !isContactsCluster else { return }
+        let sourceTiles = cluster.photoGroups.isEmpty ? cluster.tiles : cluster.photoGroups.flatMap(\.tiles)
+        let photoIdentifiers = Array(Set(sourceTiles.compactMap(\.assetIdentifier)))
+        let videoIdentifiers = Array(Set(cluster.videoGroups.flatMap { $0.videos.map(\.assetIdentifier) }))
+        let invalidPhotoIDs = await Task.detached(priority: .userInitiated) {
+            MediaReviewValidationService.invalidPhotoIdentifiers(from: photoIdentifiers)
+        }.value
+        let invalidVideoIDs = await Task.detached(priority: .userInitiated) {
+            MediaReviewValidationService.invalidVideoIdentifiers(from: videoIdentifiers)
+        }.value
+        let invalidIDs = invalidPhotoIDs.union(invalidVideoIDs)
+        guard !invalidIDs.isEmpty else { return }
+        withAnimation(.snappy(duration: 0.18)) {
+            invalidMediaAssetIDs.formUnion(invalidIDs)
         }
     }
 
@@ -3304,6 +3370,7 @@ private struct SimilarPhotoGroupView: View {
     let userKeptTileIDs: Set<String>
     let onPreview: (PhotoTile) -> Void
     let onToggleSelection: (PhotoTile) -> Void
+    let onUnavailable: (String) -> Void
 
     private let cardWidth: CGFloat = 286
 
@@ -3345,7 +3412,8 @@ private struct SimilarPhotoGroupView: View {
                             isUserKept: userKeptTileIDs.contains(tile.id),
                             isSelected: selectedTileIDs.contains(tile.id),
                             onPreview: { onPreview(tile) },
-                            onToggleSelection: { onToggleSelection(tile) }
+                            onToggleSelection: { onToggleSelection(tile) },
+                            onUnavailable: onUnavailable
                         )
                         .frame(width: cardWidth)
                     }
@@ -3371,6 +3439,7 @@ private struct VideoCleanupGroupView: View {
     let compressedOriginalIDs: Set<String>
     let compressionLevel: VideoCompressionLevel
     @Binding var previewVideo: VideoCleanupItem?
+    let onUnavailable: (String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -3385,7 +3454,8 @@ private struct VideoCleanupGroupView: View {
                         compressedSizeMB: compressedSizeMB(for: video),
                         savingsMB: savingsMB(for: video),
                         onViewDetails: { previewVideo = video },
-                        onToggleSelection: { toggle(video) }
+                        onToggleSelection: { toggle(video) },
+                        onUnavailable: onUnavailable
                     )
                 }
             }
@@ -3450,6 +3520,7 @@ private struct VideoCleanupRowView: View {
     let savingsMB: Int
     let onViewDetails: () -> Void
     let onToggleSelection: () -> Void
+    let onUnavailable: (String) -> Void
     @State private var thumbnail: UIImage?
     @State private var requestID: PHImageRequestID?
     @State private var didFailThumbnail: Bool = false
@@ -3696,13 +3767,19 @@ private struct VideoCleanupRowView: View {
         let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [video.assetIdentifier], options: nil)
         guard let asset = fetchResult.firstObject else {
             didFailThumbnail = true
+            onUnavailable(video.assetIdentifier)
+            return
+        }
+        guard MediaReviewValidationService.validateVideoAsset(asset).isValid else {
+            didFailThumbnail = true
+            onUnavailable(video.assetIdentifier)
             return
         }
 
         let options = PHImageRequestOptions()
         options.deliveryMode = .opportunistic
         options.resizeMode = .fast
-        options.isNetworkAccessAllowed = true
+        options.isNetworkAccessAllowed = false
         options.isSynchronous = false
 
         let scale = UIScreen.main.scale
@@ -3720,6 +3797,7 @@ private struct VideoCleanupRowView: View {
                     didFailThumbnail = false
                 } else {
                     didFailThumbnail = true
+                    onUnavailable(video.assetIdentifier)
                 }
             }
         }
@@ -3767,6 +3845,7 @@ private struct PhotoReviewTileView: View {
     let isSelected: Bool
     let onPreview: () -> Void
     let onToggleSelection: (() -> Void)?
+    let onUnavailable: (String) -> Void
     @State private var thumbnail: UIImage?
     @State private var requestID: PHImageRequestID?
     @State private var didFailThumbnail: Bool = false
@@ -4057,6 +4136,13 @@ private struct PhotoReviewTileView: View {
             let title = access == .limited ? "Photo access limited" : "Photo unavailable"
             let message = access == .limited ? "Update photo access to view this item." : "Tap to retry"
             showUnavailable(title: title, message: message, permissionRelated: access == .limited)
+            onUnavailable(assetIdentifier)
+            return
+        }
+
+        guard MediaReviewValidationService.validatePhotoAsset(asset).isValid else {
+            showUnavailable(title: "Photo unavailable", message: "This item is not available locally.", permissionRelated: false)
+            onUnavailable(assetIdentifier)
             return
         }
 
@@ -4067,7 +4153,7 @@ private struct PhotoReviewTileView: View {
         let options = PHImageRequestOptions()
         options.deliveryMode = attempt >= 2 ? .highQualityFormat : .opportunistic
         options.resizeMode = attempt >= 2 ? .exact : .fast
-        options.isNetworkAccessAllowed = true
+        options.isNetworkAccessAllowed = false
         options.isSynchronous = false
 
         let scale = UIScreen.main.scale
@@ -4104,10 +4190,12 @@ private struct PhotoReviewTileView: View {
                 if attempt < 2 {
                     requestThumbnail(for: asset, attempt: attempt + 1)
                 } else if inCloud {
-                    showUnavailable(title: "Photo stored in iCloud", message: "Tap to download/retry.", permissionRelated: false)
+                    showUnavailable(title: "Photo unavailable", message: "This item is not stored locally on this device.", permissionRelated: false)
+                    if let assetIdentifier = stableAssetIdentifier { onUnavailable(assetIdentifier) }
                 } else {
-                    let message = error == nil ? "Tap to retry" : "Could not load. Tap to retry."
+                    let message = error == nil ? "Could not load this item." : "Could not load this item."
                     showUnavailable(title: "Photo unavailable", message: message, permissionRelated: false)
+                    if let assetIdentifier = stableAssetIdentifier { onUnavailable(assetIdentifier) }
                 }
             }
         }
@@ -4152,6 +4240,7 @@ private struct PhotoPreviewSheetView: View {
     let onSelectForDeletion: () -> Void
     let onMakeBestResult: () -> Void
     let onRequestDeleteBestResult: () -> Void
+    let onUnavailable: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var image: UIImage?
     @State private var requestID: PHImageRequestID?
@@ -4424,6 +4513,13 @@ private struct PhotoPreviewSheetView: View {
             let title = access == .limited ? "Photo access limited" : "Photo unavailable"
             let message = access == .limited ? "Update photo access to view this item." : "Tap to retry"
             showFailure(title: title, message: message, permissionRelated: access == .limited)
+            onUnavailable(assetIdentifier)
+            return
+        }
+
+        guard MediaReviewValidationService.validatePhotoAsset(asset).isValid else {
+            showFailure(title: "Photo unavailable", message: "This item is not available locally.", permissionRelated: false)
+            onUnavailable(assetIdentifier)
             return
         }
 
@@ -4437,7 +4533,7 @@ private struct PhotoPreviewSheetView: View {
         let options = PHImageRequestOptions()
         options.deliveryMode = attempt == 0 ? .highQualityFormat : .opportunistic
         options.resizeMode = attempt == 0 ? .exact : .fast
-        options.isNetworkAccessAllowed = true
+        options.isNetworkAccessAllowed = false
         options.isSynchronous = false
         let scale = UIScreen.main.scale
         let targetSizes = [
@@ -4470,10 +4566,12 @@ private struct PhotoPreviewSheetView: View {
                 if attempt < 2 {
                     requestPreviewImage(for: asset, attempt: attempt + 1)
                 } else if inCloud {
-                    showFailure(title: "Photo stored in iCloud", message: "Tap to download/retry.", permissionRelated: false)
+                    showFailure(title: "Photo unavailable", message: "This item is not stored locally on this device.", permissionRelated: false)
+                    if let assetIdentifier = stableAssetIdentifier { onUnavailable(assetIdentifier) }
                 } else {
-                    let message = error == nil ? "Tap to retry" : "Could not load. Tap to retry."
+                    let message = error == nil ? "Could not load this item." : "Could not load this item."
                     showFailure(title: "Photo unavailable", message: message, permissionRelated: false)
+                    if let assetIdentifier = stableAssetIdentifier { onUnavailable(assetIdentifier) }
                 }
             }
         }
@@ -4508,6 +4606,7 @@ private struct VideoDetailsView: View {
     let onClose: () -> Void
     let onToggleSelection: () -> Void
     let onCompressionSaved: (SavedCompressedVideoResult, Bool) -> Void
+    let onUnavailable: (String) -> Void
     @State private var compressionLevel: VideoCompressionLevel
     @State private var player: AVPlayer?
     @State private var requestID: PHImageRequestID?
@@ -4530,7 +4629,8 @@ private struct VideoDetailsView: View {
         initialCompressionLevel: VideoCompressionLevel,
         onClose: @escaping () -> Void,
         onToggleSelection: @escaping () -> Void,
-        onCompressionSaved: @escaping (SavedCompressedVideoResult, Bool) -> Void
+        onCompressionSaved: @escaping (SavedCompressedVideoResult, Bool) -> Void,
+        onUnavailable: @escaping (String) -> Void
     ) {
         self.video = video
         self.viewModel = viewModel
@@ -4539,6 +4639,7 @@ private struct VideoDetailsView: View {
         self.onClose = onClose
         self.onToggleSelection = onToggleSelection
         self.onCompressionSaved = onCompressionSaved
+        self.onUnavailable = onUnavailable
         _compressionLevel = State(initialValue: initialCompressionLevel)
     }
 
@@ -4941,11 +5042,17 @@ private struct VideoDetailsView: View {
         let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [video.assetIdentifier], options: nil)
         guard let asset = fetchResult.firstObject else {
             didFail = true
+            onUnavailable(video.assetIdentifier)
+            return
+        }
+        guard MediaReviewValidationService.validateVideoAsset(asset).isValid else {
+            didFail = true
+            onUnavailable(video.assetIdentifier)
             return
         }
         let options = PHVideoRequestOptions()
         options.deliveryMode = .automatic
-        options.isNetworkAccessAllowed = true
+        options.isNetworkAccessAllowed = false
         requestID = PHImageManager.default().requestPlayerItem(forVideo: asset, options: options) { item, _ in
             Task { @MainActor in
                 if let item {
@@ -4957,6 +5064,7 @@ private struct VideoDetailsView: View {
                 } else {
                     didFail = true
                     requestID = nil
+                    onUnavailable(video.assetIdentifier)
                 }
             }
         }

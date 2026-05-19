@@ -126,6 +126,7 @@ nonisolated enum VideoCompressionService {
         await emit(VideoCompressionProgress(stage: .preparingVideo, fraction: 0.0, isEstimated: false), to: progressHandler)
         try await ensurePhotoWriteAccess()
         guard let asset = fetchVideoAsset(identifier: video.assetIdentifier) else { throw VideoCompressionFailure.assetNotFound }
+        guard MediaReviewValidationService.validateVideoAsset(asset).isValid else { throw VideoCompressionFailure.avAssetUnavailable }
         await emit(VideoCompressionProgress(stage: .preparingVideo, fraction: 0.05, isEstimated: false), to: progressHandler)
         let avAsset = try await requestAVAsset(for: asset)
         let preset = try bestPreset(for: avAsset, video: video, level: level)
@@ -183,7 +184,7 @@ nonisolated enum VideoCompressionService {
     private static func requestAVAsset(for asset: PHAsset) async throws -> AVAsset {
         let options = PHVideoRequestOptions()
         options.deliveryMode = .highQualityFormat
-        options.isNetworkAccessAllowed = true
+        options.isNetworkAccessAllowed = false
 
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<AVAsset, Error>) in
             PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { avAsset, _, info in
