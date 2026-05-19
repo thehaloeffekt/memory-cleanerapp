@@ -153,21 +153,10 @@ nonisolated enum VideoCompressionService {
     }
 
     static func moveOriginalToRecentlyDeleted(video: VideoCleanupItem) async throws {
-        try await ensurePhotoWriteAccess()
-        guard let asset = fetchVideoAsset(identifier: video.assetIdentifier) else { throw VideoCompressionFailure.assetNotFound }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            PHPhotoLibrary.shared().performChanges {
-                PHAssetChangeRequest.deleteAssets([asset] as NSArray)
-            } completionHandler: { success, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else if success {
-                    continuation.resume()
-                } else {
-                    continuation.resume(throwing: VideoCompressionFailure.originalDeleteFailed)
-                }
-            }
-        }
+        let result = try await MediaDeletionService.moveToRecentlyDeleted(
+            targets: [MediaDeletionTarget(localIdentifier: video.assetIdentifier, mediaType: .video)]
+        )
+        guard result.didDeleteAllRequestedItems else { throw VideoCompressionFailure.originalDeleteFailed }
     }
 
     private static func ensurePhotoWriteAccess() async throws {

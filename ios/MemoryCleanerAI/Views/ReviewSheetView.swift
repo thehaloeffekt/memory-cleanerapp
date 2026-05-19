@@ -25,6 +25,10 @@ struct ReviewSheetView: View {
     @State private var isShowingRecentlyDeletedGuide: Bool = false
     @State private var pendingDeleteRequest: MediaDeletionRequest?
     @State private var cleanupCompletionNotice: MediaCleanupCompletionNotice?
+    @State private var deleteErrorNotice: MediaDeletionErrorNotice?
+    @State private var failedDeleteRequest: MediaDeletionRequest?
+    @State private var isDeletingMedia: Bool = false
+    @State private var deletedMediaAssetIDs: Set<String> = []
     @State private var inaccessiblePhotoSkipCount: Int = 0
     @State private var compressionLevel: VideoCompressionLevel = .balanced
     @State private var activeSortOption: ReviewSortOption
@@ -63,6 +67,11 @@ struct ReviewSheetView: View {
                     .padding(.bottom, 34)
                 }
                 .scrollIndicators(.hidden)
+            }
+
+            if isDeletingMedia {
+                MediaDeletionProgressOverlay()
+                    .zIndex(5)
             }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -159,6 +168,7 @@ struct ReviewSheetView: View {
         .sheet(item: $pendingDeleteRequest) { request in
             MediaDeletionConfirmationSheet(
                 request: request,
+                isDeleting: isDeletingMedia,
                 onCancel: { pendingDeleteRequest = nil },
                 onConfirm: { confirmDeletionRequest(request) },
                 onOpenPhotos: openPhotosApp
@@ -192,6 +202,40 @@ struct ReviewSheetView: View {
             Button("OK", role: .cancel) { compressionErrorMessage = nil }
         } message: {
             Text(compressionErrorMessage ?? "Please try again.")
+        }
+        .alert(
+            deleteErrorNotice?.title ?? "Could Not Delete Items",
+            isPresented: Binding(
+                get: { deleteErrorNotice != nil },
+                set: { newValue in
+                    if !newValue {
+                        deleteErrorNotice = nil
+                        failedDeleteRequest = nil
+                    }
+                }
+            )
+        ) {
+            if let failedDeleteRequest {
+                Button("Try Again") {
+                    let request = failedDeleteRequest
+                    deleteErrorNotice = nil
+                    self.failedDeleteRequest = nil
+                    confirmDeletionRequest(request)
+                }
+            }
+            if deleteErrorNotice?.canUpdatePhotoAccess == true {
+                Button("Update Photo Access") {
+                    deleteErrorNotice = nil
+                    failedDeleteRequest = nil
+                    openPhotoSettings()
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                deleteErrorNotice = nil
+                failedDeleteRequest = nil
+            }
+        } message: {
+            Text(deleteErrorNotice?.message ?? "Memory Cleaner AI could not move these items to Recently Deleted. Your photos/videos were not changed.")
         }
         .alert(
             "Some Items Were Skipped",
@@ -641,8 +685,8 @@ struct ReviewSheetView: View {
                     .shadow(color: AppPalette.danger.opacity(0.28), radius: 18, y: 10)
             }
             .buttonStyle(PremiumPressButtonStyle())
-            .disabled(selectedTileIDs.isEmpty)
-            .opacity(selectedTileIDs.isEmpty ? 0.46 : 1)
+            .disabled(selectedTileIDs.isEmpty || isDeletingMedia)
+            .opacity((selectedTileIDs.isEmpty || isDeletingMedia) ? 0.46 : 1)
 
             Button("Keep everything") {
                 withAnimation(.snappy) {
@@ -652,6 +696,7 @@ struct ReviewSheetView: View {
             .font(.footnote.weight(.black))
             .foregroundStyle(AppPalette.acid)
             .frame(minHeight: 44)
+            .disabled(isDeletingMedia)
         }
         .padding(.horizontal, 20)
         .padding(.top, 12)
@@ -950,7 +995,7 @@ struct ReviewSheetView: View {
                     record: record,
                     onOpenPhotos: openPhotosApp,
                     onDeleteCompressedCopy: {
-                        viewModel.removeCompressedVideoRecord(record)
+                        requestCompressedCopyDeletion(record)
                     }
                 )
             }
@@ -1326,19 +1371,56 @@ struct ReviewSheetView: View {
     }
 
     private var rawDisplayTiles: [PhotoTile] {
-        cluster.photoGroups.isEmpty ? cluster.tiles : cluster.photoGroups.flatMap(\.tiles)
+        let tiles = cluster.photoGroups.isEmpty ? cluster.tiles : cluster.photoGroups.flatMap(\.tiles)
+        return tiles.filter { tile in
+            guard let assetIdentifier = tile.assetIdentifier else { return true }
+            return !deletedMediaAssetIDs.contains(assetIdentifier)
+        }
     }
 
     private var displayTiles: [PhotoTile] {
-        cluster.photoGroups.isEmpty ? sortedPhotoTiles(cluster.tiles) : sortedPhotoGroups.flatMap(\.tiles)
+        cluster.photoGroups.isEmpty ? sortedPhotoTiles(rawDisplayTiles) : sortedPhotoGroups.flatMap(\.tiles)
+    }
+
+    private var activePhotoGroups: [CleanerPhotoGroup] {
+        cluster.photoGroups.compactMap { group in
+            let remainingTiles = group.tiles.filter { tile in
+                guard let assetIdentifier = tile.assetIdentifier else { return true }
+                return !deletedMediaAssetIDs.contains(assetIdentifier)
+            }
+            switch cluster.kind {
+            case .duplicates, .similar:
+                guard remainingTiles.count >= 2 else { return nil }
+            default:
+                guard !remainingTiles.isEmpty else { return nil }
+            }
+            let keeperID = remainingTiles.contains(where: { $0.id == group.recommendedKeeperID }) ? group.recommendedKeeperID : (remainingTiles.first(where: \.isKeeper)?.id ?? remainingTiles[0].id)
+            return CleanerPhotoGroup(
+                id: group.id,
+                title: group.title,
+                subtitle: group.subtitle,
+                tiles: remainingTiles,
+                recommendedKeeperID: keeperID,
+                reclaimableMB: remainingTiles.filter { $0.id != keeperID && !$0.isFavorite }.reduce(0) { $0 + $1.estimatedSizeMB },
+                confidence: group.confidence
+            )
+        }
     }
 
     private var sortedPhotoGroups: [CleanerPhotoGroup] {
-        sortedPhotoGroups(cluster.photoGroups)
+        sortedPhotoGroups(activePhotoGroups)
+    }
+
+    private var activeVideoGroups: [VideoCleanupGroup] {
+        cluster.videoGroups.compactMap { group in
+            let remainingVideos = group.videos.filter { !deletedMediaAssetIDs.contains($0.assetIdentifier) }
+            guard !remainingVideos.isEmpty else { return nil }
+            return VideoCleanupGroup(id: group.id, title: group.title, subtitle: group.subtitle, videos: remainingVideos, suggestedAction: group.suggestedAction, confidence: group.confidence)
+        }
     }
 
     private var sortedVideoGroups: [VideoCleanupGroup] {
-        sortedVideoGroups(cluster.videoGroups)
+        sortedVideoGroups(activeVideoGroups)
     }
 
     private var sortedContactGroups: [ContactCleanupGroup] {
@@ -2088,11 +2170,27 @@ struct ReviewSheetView: View {
             return
         }
 
+        let targets = selectedTiles.compactMap { tile -> MediaDeletionTarget? in
+            guard let assetIdentifier = tile.assetIdentifier else { return nil }
+            return MediaDeletionTarget(localIdentifier: assetIdentifier, mediaType: .photo)
+        }
+        guard !targets.isEmpty else {
+            deleteErrorNotice = MediaDeletionErrorNotice(
+                title: "Could Not Delete Items",
+                message: "Memory Cleaner AI could not find Photos library asset IDs for the selected items. Your photos/videos were not changed.",
+                canUpdatePhotoAccess: false
+            )
+            return
+        }
+
         pendingDeleteRequest = MediaDeletionRequest(
-            itemCount: selectedTileIDs.count,
+            itemCount: targets.count,
             storageMB: selectedStorageMB,
-            mediaLabel: selectedTileIDs.count == 1 ? "photo" : "photos and videos",
-            completionKind: .photoDeletion
+            mediaLabel: targets.count == 1 ? "photo" : "photos",
+            completionKind: .photoDeletion,
+            targets: targets,
+            sourcePhotoTileIDs: Set(selectedTiles.map(\.id)),
+            shouldCompleteReviewAfterSuccess: false
         )
     }
 
@@ -2122,15 +2220,118 @@ struct ReviewSheetView: View {
     }
 
     private func confirmDeletionRequest(_ request: MediaDeletionRequest) {
+        guard !isDeletingMedia else { return }
         pendingDeleteRequest = nil
+        failedDeleteRequest = nil
+        deleteErrorNotice = nil
+        isDeletingMedia = true
+
+        Task {
+            do {
+                let result = try await MediaDeletionService.moveToRecentlyDeleted(targets: request.targets)
+                await MainActor.run {
+                    handleDeletionResult(result, request: request)
+                }
+            } catch {
+                await MainActor.run {
+                    isDeletingMedia = false
+                    failedDeleteRequest = request
+                    deleteErrorNotice = MediaDeletionErrorNotice(
+                        title: "Could Not Delete Items",
+                        message: deletionErrorMessage(for: error),
+                        canUpdatePhotoAccess: error is MediaDeletionFailure || !viewModel.access.canRead
+                    )
+                }
+            }
+        }
+    }
+
+    private func handleDeletionResult(_ result: MediaDeletionResult, request: MediaDeletionRequest) {
+        isDeletingMedia = false
+        let deletedIDs = Set(result.deletedTargets.map(\.localIdentifier))
+        let failedIDs = Set(result.failedTargets.map(\.localIdentifier))
+        let deletedStorageMB = estimatedDeletedStorageMB(deletedCount: result.deletedCount, requestedCount: max(1, result.requestedCount), requestedStorageMB: request.storageMB)
+
+        if !deletedIDs.isEmpty {
+            withAnimation(.snappy(duration: 0.22)) {
+                deletedMediaAssetIDs.formUnion(deletedIDs)
+                selectedTileIDs = selectedTileIDs.filter { tileID in
+                    guard let tile = displayTiles.first(where: { $0.id == tileID }), let assetIdentifier = tile.assetIdentifier else { return !request.sourcePhotoTileIDs.contains(tileID) }
+                    return !deletedIDs.contains(assetIdentifier)
+                }
+                selectedVideoIDs = selectedVideoIDs.filter { videoID in
+                    guard let video = uniqueVideos.first(where: { $0.id == videoID }) else { return !request.sourceVideoIDs.contains(videoID) }
+                    return !deletedIDs.contains(video.assetIdentifier)
+                }
+            }
+            viewModel.applyDeletedMediaAssets(assetIdentifiers: deletedIDs, cleanedStorageMB: deletedStorageMB, itemCount: result.deletedCount)
+            for record in accessibleCompressedVideoRecords where request.compressedRecordIDsToRemove.contains(record.id) || deletedIDs.contains(record.compressedAssetIdentifier ?? "") {
+                viewModel.removeCompressedVideoRecord(record)
+            }
+        }
+
+        if result.deletedCount == 0 {
+            failedDeleteRequest = request
+            deleteErrorNotice = MediaDeletionErrorNotice(
+                title: "Could Not Delete Items",
+                message: "Memory Cleaner AI could not move these items to Recently Deleted. Your photos/videos were not changed.",
+                canUpdatePhotoAccess: !viewModel.access.canRead
+            )
+            return
+        }
+
+        if result.failedCount > 0 || !failedIDs.isEmpty {
+            failedDeleteRequest = request.retryRequest(keepingOnly: failedIDs)
+            cleanupCompletionNotice = MediaCleanupCompletionNotice(
+                title: "Some Items Were Moved",
+                itemCount: result.deletedCount,
+                storageMB: deletedStorageMB,
+                message: "\(result.deletedCount.compactCountFormatted) items were moved to Apple Photos > Recently Deleted. \(max(result.failedCount, failedIDs.count).compactCountFormatted) items could not be deleted and remain in your review queue.",
+                kind: request.completionKind,
+                shouldCompleteReview: false
+            )
+            return
+        }
+
         cleanupCompletionNotice = MediaCleanupCompletionNotice(
             title: "Moved to Recently Deleted",
-            itemCount: request.itemCount,
-            storageMB: request.storageMB,
-            message: "These items were moved to Apple Photos > Recently Deleted. You can recover them there for a limited time, or permanently delete them there to free storage immediately.",
+            itemCount: result.deletedCount,
+            storageMB: deletedStorageMB,
+            message: "\(result.deletedCount.compactCountFormatted) items were moved to Apple Photos > Recently Deleted. You can recover them there for a limited time, or permanently delete them there to free storage immediately.",
             kind: request.completionKind,
-            shouldCompleteReview: true
+            shouldCompleteReview: request.shouldCompleteReviewAfterSuccess
         )
+    }
+
+    private func requestCompressedCopyDeletion(_ record: CompressedVideoRecord) {
+        guard let compressedAssetIdentifier = record.compressedAssetIdentifier, !compressedAssetIdentifier.isEmpty else {
+            deleteErrorNotice = MediaDeletionErrorNotice(
+                title: "Could Not Delete Compressed Copy",
+                message: "The compressed video asset could not be found in Photos. It was not changed.",
+                canUpdatePhotoAccess: false
+            )
+            return
+        }
+        pendingDeleteRequest = MediaDeletionRequest(
+            itemCount: 1,
+            storageMB: record.compressedSizeMB,
+            mediaLabel: "video",
+            completionKind: .videoDeletion,
+            targets: [MediaDeletionTarget(localIdentifier: compressedAssetIdentifier, mediaType: .video)],
+            compressedRecordIDsToRemove: [record.id],
+            shouldCompleteReviewAfterSuccess: false
+        )
+    }
+
+    private func estimatedDeletedStorageMB(deletedCount: Int, requestedCount: Int, requestedStorageMB: Int) -> Int {
+        guard requestedCount > 0, deletedCount < requestedCount else { return requestedStorageMB }
+        return max(0, Int((Double(requestedStorageMB) * (Double(deletedCount) / Double(requestedCount))).rounded()))
+    }
+
+    private func deletionErrorMessage(for error: Error) -> String {
+        let fallback = "Memory Cleaner AI could not move these items to Recently Deleted. Your photos/videos were not changed."
+        guard let localizedError = error as? LocalizedError else { return fallback }
+        return localizedError.errorDescription ?? fallback
     }
 
     private func prepareVideoCompressionPreview() {
@@ -2221,6 +2422,13 @@ struct ReviewSheetView: View {
                 }
 
                 viewModel.recordCompressedVideos(results, moveOriginalToRecentlyDeleted: moveOriginalToRecentlyDeleted)
+                if moveOriginalToRecentlyDeleted {
+                    viewModel.applyDeletedMediaAssets(
+                        assetIdentifiers: Set(results.map { $0.originalVideo.assetIdentifier }),
+                        cleanedStorageMB: 0,
+                        itemCount: results.count
+                    )
+                }
                 isCompressingBatchVideos = false
                 CompressionWakeLock.release("batch-compression")
                 batchCompressionProgress = nil
@@ -4698,6 +4906,7 @@ private struct VideoDetailsView: View {
             do {
                 try await VideoCompressionService.moveOriginalToRecentlyDeleted(video: video)
                 viewModel.markCompressedOriginalMovedToRecentlyDeleted(originalAssetIdentifier: video.assetIdentifier)
+                viewModel.applyDeletedMediaAssets(assetIdentifiers: [video.assetIdentifier], cleanedStorageMB: 0, itemCount: 1)
                 compressionResult = nil
             } catch {
                 originalMoveErrorMessage = error.localizedDescription
@@ -5081,6 +5290,55 @@ nonisolated private struct MediaDeletionRequest: Identifiable, Hashable, Sendabl
     let storageMB: Int
     let mediaLabel: String
     let completionKind: MediaCleanupCompletionKind
+    let targets: [MediaDeletionTarget]
+    let sourcePhotoTileIDs: Set<String>
+    let sourceVideoIDs: Set<String>
+    let compressedRecordIDsToRemove: Set<String>
+    let shouldCompleteReviewAfterSuccess: Bool
+
+    init(
+        itemCount: Int,
+        storageMB: Int,
+        mediaLabel: String,
+        completionKind: MediaCleanupCompletionKind,
+        targets: [MediaDeletionTarget],
+        sourcePhotoTileIDs: Set<String> = [],
+        sourceVideoIDs: Set<String> = [],
+        compressedRecordIDsToRemove: Set<String> = [],
+        shouldCompleteReviewAfterSuccess: Bool = true
+    ) {
+        self.itemCount = itemCount
+        self.storageMB = storageMB
+        self.mediaLabel = mediaLabel
+        self.completionKind = completionKind
+        self.targets = targets
+        self.sourcePhotoTileIDs = sourcePhotoTileIDs
+        self.sourceVideoIDs = sourceVideoIDs
+        self.compressedRecordIDsToRemove = compressedRecordIDsToRemove
+        self.shouldCompleteReviewAfterSuccess = shouldCompleteReviewAfterSuccess
+    }
+
+    func retryRequest(keepingOnly failedAssetIDs: Set<String>) -> MediaDeletionRequest {
+        let failedTargets = targets.filter { failedAssetIDs.contains($0.localIdentifier) }
+        let ratio = targets.isEmpty ? 0 : Double(failedTargets.count) / Double(targets.count)
+        return MediaDeletionRequest(
+            itemCount: failedTargets.count,
+            storageMB: max(0, Int((Double(storageMB) * ratio).rounded())),
+            mediaLabel: mediaLabel,
+            completionKind: completionKind,
+            targets: failedTargets,
+            sourcePhotoTileIDs: sourcePhotoTileIDs,
+            sourceVideoIDs: sourceVideoIDs,
+            compressedRecordIDsToRemove: compressedRecordIDsToRemove,
+            shouldCompleteReviewAfterSuccess: shouldCompleteReviewAfterSuccess
+        )
+    }
+}
+
+nonisolated private struct MediaDeletionErrorNotice: Hashable, Sendable {
+    let title: String
+    let message: String
+    let canUpdatePhotoAccess: Bool
 }
 
 nonisolated private struct MediaCleanupCompletionNotice: Identifiable, Hashable, Sendable {
@@ -5095,6 +5353,7 @@ nonisolated private struct MediaCleanupCompletionNotice: Identifiable, Hashable,
 
 private struct MediaDeletionConfirmationSheet: View {
     let request: MediaDeletionRequest
+    let isDeleting: Bool
     let onCancel: () -> Void
     let onConfirm: () -> Void
     let onOpenPhotos: () -> Void
@@ -5114,11 +5373,23 @@ private struct MediaDeletionConfirmationSheet: View {
                 SafetyMessageCard(title: "Where deleted items go", message: "You’re about to delete \(request.itemCount.compactCountFormatted) \(request.mediaLabel). These photos and videos will move to Apple Photos > Recently Deleted, where they can usually be recovered for up to 30 days. To free storage immediately, you may need to permanently delete them from Recently Deleted.")
                 SafetyMessageCard(title: "iCloud Photos note", message: "If iCloud Photos is enabled, deleting photos or videos from this device may also delete them from your other devices using the same iCloud Photos library. Emptying Recently Deleted is permanent.")
 
+                if isDeleting {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .tint(AppPalette.acid)
+                        Text("Moving items to Recently Deleted…")
+                            .font(.caption.weight(.black))
+                            .foregroundStyle(AppPalette.primaryText)
+                    }
+                    .padding(13)
+                    .premiumGlassControl(cornerRadius: 18)
+                }
+
                 Button {
                     onConfirm()
                     dismiss()
                 } label: {
-                    Label("Move to Recently Deleted", systemImage: "trash.fill")
+                    Label(isDeleting ? "Moving items…" : "Move to Recently Deleted", systemImage: isDeleting ? "hourglass" : "trash.fill")
                         .font(.headline.weight(.black))
                         .frame(maxWidth: .infinity)
                         .frame(height: 56)
@@ -5130,6 +5401,8 @@ private struct MediaDeletionConfirmationSheet: View {
                         .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(AppPalette.primaryText.opacity(0.16), lineWidth: 1) }
                 }
                 .buttonStyle(PremiumPressButtonStyle())
+                .disabled(isDeleting)
+                .opacity(isDeleting ? 0.66 : 1)
 
                 HStack(spacing: 10) {
                     Button("Cancel") {
@@ -5141,6 +5414,7 @@ private struct MediaDeletionConfirmationSheet: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 50)
                     .premiumGlassControl(cornerRadius: 25)
+                    .disabled(isDeleting)
 
                     Button("Open Photos") { onOpenPhotos() }
                         .font(.headline.weight(.black))
@@ -5148,8 +5422,36 @@ private struct MediaDeletionConfirmationSheet: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 50)
                         .premiumGlassControl(cornerRadius: 25)
+                        .disabled(isDeleting)
                 }
             }
+        }
+    }
+}
+
+private struct MediaDeletionProgressOverlay: View {
+    var body: some View {
+        ZStack {
+            AppPalette.void.opacity(0.56)
+                .ignoresSafeArea()
+            VStack(spacing: 14) {
+                ProgressView()
+                    .tint(AppPalette.acid)
+                    .scaleEffect(1.22)
+                Text("Moving items to Recently Deleted…")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                Text("Memory Cleaner AI is deleting the real Photos library assets. Please keep the app open.")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(2)
+            }
+            .padding(22)
+            .frame(maxWidth: 300)
+            .background(AppPalette.elevatedBase.opacity(0.94), in: .rect(cornerRadius: 28, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(AppPalette.acid.opacity(0.32), lineWidth: 1) }
+            .shadow(color: AppPalette.acid.opacity(0.20), radius: 24, y: 12)
         }
     }
 }

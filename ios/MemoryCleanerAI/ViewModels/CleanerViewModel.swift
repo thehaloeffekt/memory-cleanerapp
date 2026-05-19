@@ -483,6 +483,27 @@ final class CleanerViewModel {
         pulseSeed += 1
     }
 
+    func applyDeletedMediaAssets(assetIdentifiers: Set<String>, cleanedStorageMB: Int, itemCount: Int) {
+        guard !assetIdentifiers.isEmpty else { return }
+        clusters = Self.validReviewClusters(from: clusters.compactMap { cluster in
+            Self.removingMediaAssets(assetIdentifiers, from: cluster)
+        })
+        selectedPhotoIDsByCluster = selectedPhotoIDsByCluster.mapValues { selectedIDs in
+            selectedIDs.filter { selectedID in !assetIdentifiers.contains(selectedID) }
+        }
+        selectedVideoIDsByCluster = selectedVideoIDsByCluster.mapValues { selectedIDs in
+            selectedIDs.filter { selectedID in !assetIdentifiers.contains(selectedID) }
+        }
+        if let selectedCluster {
+            self.selectedCluster = Self.removingMediaAssets(assetIdentifiers, from: selectedCluster)
+        }
+        cleanedMB += max(0, cleanedStorageMB)
+        removedItems += max(0, itemCount)
+        previousReclaimableMB = currentReclaimableMB
+        persistCachedScanResults()
+        pulseSeed += 1
+    }
+
     func photoSelection(for clusterID: String, defaultIDs: Set<String>) -> Set<String> {
         selectedPhotoIDsByCluster[clusterID] ?? defaultIDs
     }
@@ -690,6 +711,47 @@ final class CleanerViewModel {
 
     private static func cachedPreviewTiles(for kind: ClusterKind) -> [PhotoTile] {
         CleanerCluster.samples.first { $0.kind == kind }?.tiles ?? []
+    }
+
+    private static func removingMediaAssets(_ assetIdentifiers: Set<String>, from cluster: CleanerCluster) -> CleanerCluster? {
+        guard !assetIdentifiers.isEmpty else { return cluster }
+        switch cluster.kind {
+        case .duplicates, .similar, .screenshots, .blurry:
+            let filteredGroups = cluster.photoGroups.compactMap { group -> CleanerPhotoGroup? in
+                let remainingTiles = group.tiles.filter { tile in
+                    guard let assetIdentifier = tile.assetIdentifier else { return true }
+                    return !assetIdentifiers.contains(assetIdentifier)
+                }
+                switch cluster.kind {
+                case .duplicates, .similar:
+                    guard remainingTiles.count >= 2 else { return nil }
+                default:
+                    guard !remainingTiles.isEmpty else { return nil }
+                }
+                let keeperID = remainingTiles.contains(where: { $0.id == group.recommendedKeeperID }) ? group.recommendedKeeperID : (remainingTiles.first(where: \.isKeeper)?.id ?? remainingTiles[0].id)
+                return CleanerPhotoGroup(
+                    id: group.id,
+                    title: group.title,
+                    subtitle: group.subtitle,
+                    tiles: remainingTiles,
+                    recommendedKeeperID: keeperID,
+                    reclaimableMB: remainingTiles.filter { $0.id != keeperID && !$0.isFavorite }.reduce(0) { $0 + $1.estimatedSizeMB },
+                    confidence: group.confidence
+                )
+            }
+            guard !filteredGroups.isEmpty else { return nil }
+            return photoCluster(cluster, groups: filteredGroups)
+        case .videos, .compressedVideos:
+            let filteredGroups = cluster.videoGroups.compactMap { group -> VideoCleanupGroup? in
+                let remainingVideos = group.videos.filter { !assetIdentifiers.contains($0.assetIdentifier) }
+                guard !remainingVideos.isEmpty else { return nil }
+                return VideoCleanupGroup(id: group.id, title: group.title, subtitle: group.subtitle, videos: remainingVideos, suggestedAction: group.suggestedAction, confidence: group.confidence)
+            }
+            guard !filteredGroups.isEmpty else { return nil }
+            return videoCluster(cluster, groups: filteredGroups)
+        case .contacts:
+            return cluster
+        }
     }
 
     private static func validReviewClusters(from clusters: [CleanerCluster]) -> [CleanerCluster] {
