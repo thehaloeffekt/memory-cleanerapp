@@ -12,6 +12,12 @@ struct ReviewSheetView: View {
     @State private var previewPhotoContext: PhotoPreviewContext?
     @State private var previewVideo: VideoCleanupItem?
     @State private var activeContactMergePreview: ContactMergePreview?
+    @State private var pendingContactDelete: PendingContactDelete?
+    @State private var isShowingContactDeleteConfirmation: Bool = false
+    @State private var contactOperationNotice: ContactOperationNotice?
+    @State private var contactOperationError: ContactOperationError?
+    @State private var isUpdatingContacts: Bool = false
+    @State private var removedContactIdentifiers: Set<String> = []
     @State private var photoKeeperOverrides: [String: String] = [:]
     @State private var noKeeperPhotoGroupIDs: Set<String> = []
     @State private var userKeptPhotoIDs: Set<String> = []
@@ -42,7 +48,7 @@ struct ReviewSheetView: View {
         let contacts = cluster.contactGroups.flatMap(\.contacts)
         let videos = cluster.videoGroups.flatMap(\.videos)
         let defaultTileIDs = Set(tiles.filter { !$0.isKeeper && !$0.isFavorite }.map(\.id))
-        let defaultContactIDs = Set(contacts.filter { !$0.isKeeper && !$0.isProtected }.map(\.id))
+        let defaultContactIDs = Set<String>()
         let defaultVideoIDs = Set(videos.filter { $0.isSelectedByDefault && !$0.isProtected }.map(\.id))
         _selectedTileIDs = State(initialValue: viewModel.photoSelection(for: cluster.id, defaultIDs: defaultTileIDs))
         _selectedContactIDs = State(initialValue: viewModel.contactSelection(for: cluster.id, defaultIDs: defaultContactIDs))
@@ -73,6 +79,11 @@ struct ReviewSheetView: View {
             if isDeletingMedia {
                 MediaDeletionProgressOverlay()
                     .zIndex(5)
+            }
+
+            if isUpdatingContacts {
+                ContactOperationProgressOverlay()
+                    .zIndex(6)
             }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -136,7 +147,7 @@ struct ReviewSheetView: View {
                     mode: .singleGroup,
                     onConfirm: {
                         activeContactMergePreview = nil
-                        markContactsMergedIfNeeded()
+                        performContactMerge(preview)
                     }
                 )
                 .presentationDetents([.large])
@@ -151,12 +162,57 @@ struct ReviewSheetView: View {
                     },
                     onConfirm: {
                         activeBulkContactMergePreview = nil
-                        markContactsMergedIfNeeded()
+                        performBulkContactMerge(bulkPreview)
                     }
                 )
                 .presentationDetents([.large])
                 .presentationContentInteraction(.scrolls)
             }
+        .alert(
+            "Delete This Contact?",
+            isPresented: $isShowingContactDeleteConfirmation
+        ) {
+            Button("Cancel", role: .cancel) { pendingContactDelete = nil }
+            Button("Delete Contact", role: .destructive) {
+                guard let pendingContactDelete else { return }
+                performContactDelete(pendingContactDelete.contact)
+                self.pendingContactDelete = nil
+            }
+        } message: {
+            Text("This will delete only this contact from your Contacts app. This contact’s information will not be merged. This action may sync across your accounts if contacts syncing is enabled.")
+        }
+        .alert(
+            contactOperationNotice?.title ?? "Contacts Updated",
+            isPresented: Binding(
+                get: { contactOperationNotice != nil },
+                set: { newValue in
+                    if !newValue { contactOperationNotice = nil }
+                }
+            )
+        ) {
+            Button("Done", role: .cancel) { contactOperationNotice = nil }
+        } message: {
+            Text(contactOperationNotice?.message ?? "Your selected contacts were updated successfully.")
+        }
+        .alert(
+            contactOperationError?.title ?? "Could Not Update Contacts",
+            isPresented: Binding(
+                get: { contactOperationError != nil },
+                set: { newValue in
+                    if !newValue { contactOperationError = nil }
+                }
+            )
+        ) {
+            if contactOperationError?.canOpenSettings == true {
+                Button("Open Settings") {
+                    contactOperationError = nil
+                    handleContactsPermissionAction()
+                }
+            }
+            Button("Cancel", role: .cancel) { contactOperationError = nil }
+        } message: {
+            Text(contactOperationError?.message ?? "Your contacts were not changed. Please check Contacts permission and try again.")
+        }
         .sheet(isPresented: $isShowingVideoCompressionPreview) {
             VideoCompressionPreviewSheet(
                 videos: selectedVideos,
@@ -1168,7 +1224,7 @@ struct ReviewSheetView: View {
                         .lineSpacing(2)
                 }
                 Spacer()
-                Text("\(selectedContactIDs.count.compactCountFormatted) actions")
+                Text("\(selectedContactGroupCount.compactCountFormatted) selected")
                     .font(.system(.headline, weight: .black).width(.condensed))
                     .foregroundStyle(AppPalette.ink)
                     .padding(.horizontal, 12)
@@ -1211,9 +1267,9 @@ struct ReviewSheetView: View {
                 .premiumGlassControl(cornerRadius: 22)
                 .buttonStyle(PremiumPressButtonStyle())
 
-                Button("Select Recommended") {
+                Button("Select All") {
                     withAnimation(.snappy) {
-                        selectedContactIDs = recommendedContactCleanupIDs
+                        selectedContactIDs = allContactMergeIDs
                     }
                 }
                 .font(.caption.weight(.black))
@@ -1230,7 +1286,11 @@ struct ReviewSheetView: View {
                     group: group,
                     selectedContactIDs: $selectedContactIDs,
                     onReviewMerge: { group in
-                        activeContactMergePreview = ContactMergePreview.make(for: group)
+                        activeContactMergePreview = ContactMergePreview.make(for: group, selectedContactIDs: Set(group.contacts.map(\.id)))
+                    },
+                    onDeleteContact: { contact in
+                        pendingContactDelete = PendingContactDelete(contact: contact)
+                        isShowingContactDeleteConfirmation = true
                     }
                 )
                 .contentReveal(delay: min(0.16, Double(index) * 0.018))
@@ -1309,7 +1369,7 @@ struct ReviewSheetView: View {
                 Text("Safe contacts cleanup")
                     .font(.headline.weight(.black))
                     .foregroundStyle(AppPalette.primaryText)
-                Text("Recommended keeps are pinned. Tap any selected contact to keep it instead. Nothing merges or deletes automatically.")
+                Text("No contacts are selected automatically. Select a group, exclude any contact you do not want merged, or delete one bad duplicate after confirmation.")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(AppPalette.mutedText)
             }
@@ -1322,11 +1382,11 @@ struct ReviewSheetView: View {
     private var contactsActionBar: some View {
         VStack(spacing: 10) {
             HStack {
-                Text("\(selectedContactIDs.count.compactCountFormatted) selected")
+                Text("\(selectedContactGroupCount.compactCountFormatted) groups selected")
                     .font(.caption.weight(.black))
                     .foregroundStyle(AppPalette.primaryText)
                 Spacer()
-                Text("\(selectedContactIDs.count.compactCountFormatted) Merge Actions")
+                Text("\(selectedContactMergePreviews.count.compactCountFormatted) ready to merge")
                     .font(.caption.weight(.black))
                     .foregroundStyle(AppPalette.acid)
                     .contentTransition(.numericText())
@@ -1335,7 +1395,7 @@ struct ReviewSheetView: View {
             Button {
                 activeBulkContactMergePreview = ContactBulkMergePreview(previews: selectedContactMergePreviews)
             } label: {
-                Label("Review All Recommended Merges", systemImage: "person.2.fill")
+                Label("Merge Selected", systemImage: "person.2.fill")
                     .font(.headline.weight(.black))
                     .frame(maxWidth: .infinity)
                     .frame(height: 56)
@@ -1345,10 +1405,10 @@ struct ReviewSheetView: View {
                     .shadow(color: AppPalette.acid.opacity(0.26), radius: 18, y: 10)
             }
             .buttonStyle(PremiumPressButtonStyle())
-            .disabled(selectedContactIDs.isEmpty || !viewModel.contactAccess.canRead)
-            .opacity((selectedContactIDs.isEmpty || !viewModel.contactAccess.canRead) ? 0.46 : 1)
+            .disabled(selectedContactMergePreviews.isEmpty || !viewModel.contactAccess.canRead || isUpdatingContacts)
+            .opacity((selectedContactMergePreviews.isEmpty || !viewModel.contactAccess.canRead || isUpdatingContacts) ? 0.46 : 1)
 
-            Button("Keep everything") {
+            Button("Deselect All") {
                 withAnimation(.snappy) {
                     selectedContactIDs.removeAll()
                 }
@@ -1449,8 +1509,25 @@ struct ReviewSheetView: View {
         sortedVideoGroups(activeVideoGroups)
     }
 
+    private var activeContactGroups: [ContactCleanupGroup] {
+        cluster.contactGroups.compactMap { group in
+            let remainingContacts = group.contacts.filter { !removedContactIdentifiers.contains($0.contactIdentifier) }
+            guard remainingContacts.count >= 2 else { return nil }
+            return ContactCleanupGroup(
+                id: group.id,
+                title: "\(remainingContacts.count) Duplicate Contacts",
+                subtitle: group.subtitle,
+                contacts: remainingContacts,
+                recommendedKeeperID: remainingContacts.first(where: \.isKeeper)?.contactIdentifier,
+                suggestedAction: group.suggestedAction,
+                confidence: group.confidence,
+                matchReason: group.matchReason
+            )
+        }
+    }
+
     private var sortedContactGroups: [ContactCleanupGroup] {
-        sortedContactGroups(cluster.contactGroups)
+        sortedContactGroups(activeContactGroups)
     }
 
     private var displayTileCount: Int {
@@ -1559,15 +1636,21 @@ struct ReviewSheetView: View {
     }
 
     private var recommendedContactCleanupIDs: Set<String> {
-        Set(cluster.contactGroups.flatMap { group in
-            group.contacts.filter { !$0.isKeeper && !$0.isProtected }.map(\.id)
-        })
+        allContactMergeIDs
+    }
+
+    private var allContactMergeIDs: Set<String> {
+        Set(sortedContactGroups.flatMap { group in group.contacts.map(\.id) })
+    }
+
+    private var selectedContactGroupCount: Int {
+        selectedContactMergePreviews.count
     }
 
     private var selectedContactMergePreviews: [ContactMergePreview] {
         sortedContactGroups.compactMap { group in
             let selectedInGroup = selectedContactIDs.intersection(Set(group.contacts.map(\.id)))
-            guard !selectedInGroup.isEmpty else { return nil }
+            guard selectedInGroup.count >= 2 else { return nil }
             return ContactMergePreview.make(for: group, selectedContactIDs: selectedContactIDs)
         }
     }
@@ -1575,7 +1658,7 @@ struct ReviewSheetView: View {
     private var contactsSummarySubtitle: String {
         if !viewModel.contactAccess.canRead { return viewModel.contactAccess.displayMessage }
         if cluster.contactGroups.isEmpty { return cluster.subtitle }
-        return "\(cluster.contactGroups.count) duplicate groups found. Recommended main contacts are protected and merge actions are selected."
+        return "\(cluster.contactGroups.count) duplicate groups found. Choose the groups you want to merge. Nothing merges or deletes automatically."
     }
 
     private var summarySubtitle: String {
@@ -2525,10 +2608,111 @@ struct ReviewSheetView: View {
         }
     }
 
-    private func markContactsMergedIfNeeded() {
-        guard !selectedContactIDs.isEmpty else { return }
-        withAnimation(.snappy) {
-            viewModel.completeReview(for: cluster)
+    private func performContactMerge(_ preview: ContactMergePreview) {
+        guard !isUpdatingContacts else { return }
+        guard viewModel.contactAccess.canRead else {
+            contactOperationError = ContactOperationError.contactsPermission()
+            return
+        }
+        guard preview.sourceContactIdentifiers.count >= 2 else {
+            contactOperationError = ContactOperationError(title: "Could Not Merge Contacts", message: "Select at least two contacts in this duplicate group before merging.", canOpenSettings: false)
+            return
+        }
+
+        isUpdatingContacts = true
+        Task {
+            do {
+                let result = try await ContactCleanupService.mergeContacts(sourceIdentifiers: Array(preview.sourceContactIdentifiers))
+                await MainActor.run {
+                    removedContactIdentifiers.formUnion(result.removedContactIdentifiers)
+                    selectedContactIDs.subtract(preview.sourceContacts.map(\.id))
+                    viewModel.applyMergedContactIdentifiers(result.removedContactIdentifiers)
+                    contactOperationNotice = ContactOperationNotice(
+                        title: "Contacts Merged",
+                        message: "Your selected duplicate contacts were merged successfully. Unique phone numbers, emails, addresses, photos, and other details were preserved."
+                    )
+                }
+                await viewModel.refreshDuplicateContactsOnly()
+                await MainActor.run { isUpdatingContacts = false }
+            } catch {
+                await MainActor.run {
+                    isUpdatingContacts = false
+                    contactOperationError = ContactOperationError.from(error)
+                }
+            }
+        }
+    }
+
+    private func performBulkContactMerge(_ bulkPreview: ContactBulkMergePreview) {
+        guard !isUpdatingContacts else { return }
+        guard viewModel.contactAccess.canRead else {
+            contactOperationError = ContactOperationError.contactsPermission()
+            return
+        }
+        let previews = bulkPreview.previews.filter { $0.sourceContactIdentifiers.count >= 2 }
+        guard !previews.isEmpty else {
+            contactOperationError = ContactOperationError(title: "Could Not Merge Contacts", message: "Select at least one duplicate group with two or more included contacts before merging.", canOpenSettings: false)
+            return
+        }
+
+        isUpdatingContacts = true
+        Task {
+            var mergedGroups = 0
+            var removedIdentifiers = Set<String>()
+            do {
+                for preview in previews {
+                    let result = try await ContactCleanupService.mergeContacts(sourceIdentifiers: Array(preview.sourceContactIdentifiers))
+                    mergedGroups += 1
+                    removedIdentifiers.formUnion(result.removedContactIdentifiers)
+                }
+                await MainActor.run {
+                    removedContactIdentifiers.formUnion(removedIdentifiers)
+                    selectedContactIDs.removeAll()
+                    viewModel.applyMergedContactIdentifiers(removedIdentifiers)
+                    contactOperationNotice = ContactOperationNotice(
+                        title: "Contacts Merged",
+                        message: "\(mergedGroups.compactCountFormatted) duplicate contact groups were merged successfully. Unique contact information was preserved."
+                    )
+                }
+                await viewModel.refreshDuplicateContactsOnly()
+                await MainActor.run { isUpdatingContacts = false }
+            } catch {
+                await MainActor.run {
+                    isUpdatingContacts = false
+                    contactOperationError = ContactOperationError.from(error)
+                }
+            }
+        }
+    }
+
+    private func performContactDelete(_ contact: ContactCleanupItem) {
+        guard !isUpdatingContacts else { return }
+        guard viewModel.contactAccess.canRead else {
+            contactOperationError = ContactOperationError.contactsPermission()
+            return
+        }
+
+        isUpdatingContacts = true
+        Task {
+            do {
+                let result = try await ContactCleanupService.deleteContact(identifier: contact.contactIdentifier)
+                await MainActor.run {
+                    removedContactIdentifiers.insert(result.deletedContactIdentifier)
+                    selectedContactIDs.remove(contact.id)
+                    viewModel.applyDeletedContactIdentifier(result.deletedContactIdentifier)
+                    contactOperationNotice = ContactOperationNotice(
+                        title: "Contact Deleted",
+                        message: "\(contact.displayName) was deleted from your Contacts app. This contact’s information was not merged."
+                    )
+                }
+                await viewModel.refreshDuplicateContactsOnly()
+                await MainActor.run { isUpdatingContacts = false }
+            } catch {
+                await MainActor.run {
+                    isUpdatingContacts = false
+                    contactOperationError = ContactOperationError.from(error, fallbackTitle: "Could Not Delete Contact", fallbackMessage: "This contact was not changed.")
+                }
+            }
         }
     }
 
@@ -2662,6 +2846,7 @@ private struct ContactCleanupGroupView: View {
     let group: ContactCleanupGroup
     @Binding var selectedContactIDs: Set<String>
     let onReviewMerge: (ContactCleanupGroup) -> Void
+    let onDeleteContact: (ContactCleanupItem) -> Void
     @State private var expandedContactIDs: Set<String> = []
 
     var body: some View {
@@ -2675,25 +2860,41 @@ private struct ContactCleanupGroupView: View {
                         isSelected: selectedContactIDs.contains(contact.id),
                         isExpanded: expandedContactIDs.contains(contact.id),
                         onToggleSelection: { toggle(contact) },
-                        onToggleExpanded: { toggleExpanded(contact) }
+                        onToggleExpanded: { toggleExpanded(contact) },
+                        onDeleteContact: { onDeleteContact(contact) }
                     )
                 }
             }
 
-            Button {
-                onReviewMerge(group)
-            } label: {
-                Label("Review & Merge This Group", systemImage: "person.2.fill")
-                    .font(.headline.weight(.black))
-                    .foregroundStyle(AppPalette.ink)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 52)
-                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 26, style: .continuous))
-                    .overlay { RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(AppPalette.primaryText.opacity(0.18), lineWidth: 1) }
-                    .shadow(color: AppPalette.acid.opacity(0.22), radius: 14, y: 8)
+            VStack(spacing: 10) {
+                Button {
+                    onReviewMerge(group)
+                } label: {
+                    Label("Review & Merge This Group", systemImage: "person.2.fill")
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.ink)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 52)
+                        .background(AppPalette.actionGradient, in: .rect(cornerRadius: 26, style: .continuous))
+                        .overlay { RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(AppPalette.primaryText.opacity(0.18), lineWidth: 1) }
+                        .shadow(color: AppPalette.acid.opacity(0.22), radius: 14, y: 8)
+                }
+                .buttonStyle(PremiumPressButtonStyle())
+                .accessibilityLabel("Review and merge this duplicate contact group")
+
+                Button {
+                    toggleGroupSelection()
+                } label: {
+                    Label(isGroupSelected ? "Deselect This Group" : "Select This Group", systemImage: isGroupSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(isGroupSelected ? AppPalette.ink : AppPalette.acid)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(isGroupSelected ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.elevatedBase.opacity(0.72), AppPalette.background.opacity(0.62)], startPoint: .topLeading, endPoint: .bottomTrailing), in: .rect(cornerRadius: 22, style: .continuous))
+                        .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(isGroupSelected ? AppPalette.primaryText.opacity(0.18) : AppPalette.border.opacity(0.54), lineWidth: 1) }
+                }
+                .buttonStyle(PremiumPressButtonStyle())
             }
-            .buttonStyle(PremiumPressButtonStyle())
-            .accessibilityLabel("Review and merge this duplicate contact group")
         }
         .padding(16)
         .background(AppPalette.elevatedBase.opacity(0.54), in: .rect(cornerRadius: 28, style: .continuous))
@@ -2729,21 +2930,43 @@ private struct ContactCleanupGroupView: View {
             HStack(spacing: 8) {
                 Label("Match reason: \(group.matchReason)", systemImage: "link.badge.plus")
                 Text("•")
-                Text("\(group.contacts.count) cards shown")
+                Text("\(selectedInGroupCount)/\(group.contacts.count) selected")
             }
             .font(.caption.weight(.black))
             .foregroundStyle(AppPalette.secondaryText)
             .lineLimit(2)
 
-            Text("Expand each card to compare every available phone, email, address, work field, birthday, website, and social profile before merging.")
+            Text("Select this group, then exclude any bad card you do not want merged. You can also delete one individual duplicate after confirmation.")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(AppPalette.mutedText)
                 .lineSpacing(2)
         }
     }
 
+    private var groupContactIDs: Set<String> {
+        Set(group.contacts.map(\.id))
+    }
+
+    private var isGroupSelected: Bool {
+        !groupContactIDs.isEmpty && groupContactIDs.isSubset(of: selectedContactIDs)
+    }
+
+    private var selectedInGroupCount: Int {
+        selectedContactIDs.intersection(groupContactIDs).count
+    }
+
+    private func toggleGroupSelection() {
+        withAnimation(.snappy(duration: 0.18)) {
+            if isGroupSelected {
+                selectedContactIDs.subtract(groupContactIDs)
+            } else {
+                selectedContactIDs.formUnion(groupContactIDs)
+            }
+        }
+    }
+
     private func toggle(_ contact: ContactCleanupItem) {
-        guard !contact.isKeeper, !contact.isProtected else { return }
+        guard !contact.isProtected else { return }
         withAnimation(.snappy(duration: 0.18)) {
             if selectedContactIDs.contains(contact.id) {
                 selectedContactIDs.remove(contact.id)
@@ -2770,6 +2993,7 @@ private struct ContactCleanupRowView: View {
     let isExpanded: Bool
     let onToggleSelection: () -> Void
     let onToggleExpanded: () -> Void
+    let onDeleteContact: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -2783,27 +3007,25 @@ private struct ContactCleanupRowView: View {
                                 .font(.headline.weight(.black))
                                 .foregroundStyle(AppPalette.primaryText)
                                 .lineLimit(2)
-                            Text(contact.isKeeper ? "Recommended primary contact" : contact.cleanupAction)
+                            Text(isSelected ? "Included in merge" : "Excluded from merge")
                                 .font(.caption.weight(.black))
-                                .foregroundStyle(contact.isKeeper ? AppPalette.acid : AppPalette.secondaryText)
+                                .foregroundStyle(isSelected ? AppPalette.acid : AppPalette.secondaryText)
                         }
                         Spacer(minLength: 4)
-                        if !contact.isKeeper {
-                            Button {
-                                onToggleSelection()
-                            } label: {
-                                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                    .font(.title2.weight(.black))
-                                    .foregroundStyle(isSelected ? AppPalette.acid : AppPalette.secondaryText)
-                                    .symbolEffect(.pulse, value: isSelected)
-                                    .frame(width: 44, height: 44)
-                                    .background(AppPalette.background.opacity(0.56), in: .circle)
-                                    .overlay { Circle().stroke(isSelected ? AppPalette.acid.opacity(0.75) : AppPalette.border.opacity(0.62), lineWidth: 1) }
-                                    .shadow(color: isSelected ? AppPalette.acid.opacity(0.42) : .black.opacity(0.22), radius: 8, y: 5)
-                            }
-                            .buttonStyle(PremiumPressButtonStyle())
-                            .accessibilityLabel(isSelected ? "Deselect contact for merge" : "Select contact for merge")
+                        Button {
+                            onToggleSelection()
+                        } label: {
+                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                .font(.title2.weight(.black))
+                                .foregroundStyle(isSelected ? AppPalette.acid : AppPalette.secondaryText)
+                                .symbolEffect(.pulse, value: isSelected)
+                                .frame(width: 44, height: 44)
+                                .background(AppPalette.background.opacity(0.56), in: .circle)
+                                .overlay { Circle().stroke(isSelected ? AppPalette.acid.opacity(0.75) : AppPalette.border.opacity(0.62), lineWidth: 1) }
+                                .shadow(color: isSelected ? AppPalette.acid.opacity(0.42) : .black.opacity(0.22), radius: 8, y: 5)
                         }
+                        .buttonStyle(PremiumPressButtonStyle())
+                        .accessibilityLabel(isSelected ? "Exclude contact from merge" : "Include contact in merge")
                     }
 
                     compactFacts
@@ -2832,8 +3054,31 @@ private struct ContactCleanupRowView: View {
             .accessibilityLabel(isExpanded ? "Hide contact details" : "View all contact details")
 
             if isExpanded {
-                ContactDetailSectionsView(sections: contact.detailSections)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                VStack(spacing: 12) {
+                    ContactDetailSectionsView(sections: contact.detailSections)
+                    HStack(spacing: 10) {
+                        Button(isSelected ? "Exclude From Merge" : "Include In Merge") {
+                            onToggleSelection()
+                        }
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(isSelected ? AppPalette.acid : AppPalette.ink)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(isSelected ? LinearGradient(colors: [AppPalette.elevatedBase.opacity(0.72), AppPalette.background.opacity(0.62)], startPoint: .topLeading, endPoint: .bottomTrailing) : AppPalette.actionGradient, in: .rect(cornerRadius: 22, style: .continuous))
+                        .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(AppPalette.border.opacity(0.50), lineWidth: 1) }
+
+                        Button("Delete This Contact", role: .destructive) {
+                            onDeleteContact()
+                        }
+                        .font(.caption.weight(.black))
+                        .foregroundStyle(.red.opacity(0.95))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                        .background(AppPalette.background.opacity(0.58), in: .rect(cornerRadius: 22, style: .continuous))
+                        .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.red.opacity(0.38), lineWidth: 1) }
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(14)
@@ -2850,15 +3095,7 @@ private struct ContactCleanupRowView: View {
 
     private var avatar: some View {
         ZStack(alignment: .bottomTrailing) {
-            Circle()
-                .fill(contact.isKeeper ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.acid.opacity(0.22), AppPalette.elevatedBase.opacity(0.88)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .frame(width: 54, height: 54)
-                .overlay { Circle().stroke(AppPalette.brightStroke.opacity(contact.isKeeper ? 0.90 : 0.52), lineWidth: 1) }
-                .shadow(color: AppPalette.acid.opacity(contact.isKeeper ? 0.28 : 0.10), radius: 12, y: 6)
-            Text(contact.initials)
-                .font(.headline.weight(.black))
-                .foregroundStyle(contact.isKeeper ? AppPalette.ink : AppPalette.primaryText)
-                .frame(width: 54, height: 54)
+            ContactAvatarImage(contact: contact, size: 54, isHighlighted: isSelected || contact.isKeeper)
             if contact.contactPhotoAvailable {
                 Image(systemName: "photo.fill")
                     .font(.system(size: 9, weight: .black))
@@ -3004,14 +3241,8 @@ private struct ContactMergePreviewSheetView: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(AppPalette.actionGradient)
-                    .frame(width: 62, height: 62)
-                    .shadow(color: AppPalette.acid.opacity(0.30), radius: 18, y: 8)
-                Text(preview.primaryInitials)
-                    .font(.title3.weight(.black))
-                    .foregroundStyle(AppPalette.ink)
+            if let primaryContact = preview.sourceContacts.first(where: { $0.displayName == preview.primaryName }) ?? preview.sourceContacts.first {
+                ContactAvatarImage(contact: primaryContact, size: 62, isHighlighted: true)
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -3119,11 +3350,7 @@ private struct ContactMergePreviewSheetView: View {
                 .foregroundStyle(AppPalette.mutedText)
             ForEach(preview.sourceContacts) { contact in
                 HStack(spacing: 10) {
-                    Text(contact.initials)
-                        .font(.caption.weight(.black))
-                        .foregroundStyle(contact.isKeeper ? AppPalette.ink : AppPalette.primaryText)
-                        .frame(width: 34, height: 34)
-                        .background(contact.isKeeper ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.elevatedBase, AppPalette.background], startPoint: .topLeading, endPoint: .bottomTrailing), in: .circle)
+                    ContactAvatarImage(contact: contact, size: 34, isHighlighted: contact.isKeeper)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(contact.displayName)
                             .font(.caption.weight(.black))
@@ -3268,11 +3495,9 @@ private struct ContactBulkMergePreviewSheetView: View {
                     onReviewGroup(preview)
                 } label: {
                     HStack(spacing: 12) {
-                        Text(preview.primaryInitials)
-                            .font(.caption.weight(.black))
-                            .foregroundStyle(AppPalette.ink)
-                            .frame(width: 40, height: 40)
-                            .background(AppPalette.actionGradient, in: .circle)
+                        if let primaryContact = preview.sourceContacts.first(where: { $0.displayName == preview.primaryName }) ?? preview.sourceContacts.first {
+                            ContactAvatarImage(contact: primaryContact, size: 40, isHighlighted: true)
+                        }
                         VStack(alignment: .leading, spacing: 4) {
                             Text(preview.primaryName)
                                 .font(.headline.weight(.black))
@@ -5533,6 +5758,83 @@ private struct MediaDeletionConfirmationSheet: View {
                         .disabled(isDeleting)
                 }
             }
+        }
+    }
+}
+
+private struct PendingContactDelete: Identifiable {
+    let contact: ContactCleanupItem
+    var id: String { contact.id }
+}
+
+private struct ContactOperationNotice {
+    let title: String
+    let message: String
+}
+
+private struct ContactOperationError {
+    let title: String
+    let message: String
+    let canOpenSettings: Bool
+
+    static func contactsPermission() -> ContactOperationError {
+        ContactOperationError(
+            title: "Contacts Access Needed",
+            message: "Memory Cleaner AI needs Contacts access to merge or delete duplicate contacts.",
+            canOpenSettings: true
+        )
+    }
+
+    static func from(_ error: Error, fallbackTitle: String = "Could Not Merge Contacts", fallbackMessage: String = "Your contacts were not changed. Please check Contacts permission and try again.") -> ContactOperationError {
+        if let mutationError = error as? ContactMutationError {
+            let messageParts = [mutationError.errorDescription, mutationError.recoverySuggestion]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty }
+            let isPermissionDenied: Bool
+            if case .permissionDenied = mutationError {
+                isPermissionDenied = true
+            } else {
+                isPermissionDenied = false
+            }
+            return ContactOperationError(
+                title: isPermissionDenied ? "Contacts Access Needed" : fallbackTitle,
+                message: messageParts.isEmpty ? fallbackMessage : messageParts.joined(separator: " "),
+                canOpenSettings: isPermissionDenied
+            )
+        }
+
+        let localized = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ContactOperationError(
+            title: fallbackTitle,
+            message: localized.isEmpty ? fallbackMessage : "\(fallbackMessage) \(localized)",
+            canOpenSettings: false
+        )
+    }
+}
+
+private struct ContactOperationProgressOverlay: View {
+    var body: some View {
+        ZStack {
+            AppPalette.void.opacity(0.56)
+                .ignoresSafeArea()
+            VStack(spacing: 14) {
+                ProgressView()
+                    .tint(AppPalette.acid)
+                    .scaleEffect(1.22)
+                Text("Updating Contacts…")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                Text("Memory Cleaner AI is updating the real Contacts app. Please keep this screen open.")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(2)
+            }
+            .padding(22)
+            .frame(maxWidth: 300)
+            .background(AppPalette.elevatedBase.opacity(0.94), in: .rect(cornerRadius: 28, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(AppPalette.acid.opacity(0.32), lineWidth: 1) }
+            .shadow(color: AppPalette.acid.opacity(0.20), radius: 24, y: 12)
         }
     }
 }

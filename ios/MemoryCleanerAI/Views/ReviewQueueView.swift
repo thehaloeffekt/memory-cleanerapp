@@ -793,24 +793,7 @@ private struct ContactAvatarPreview: View {
 
     var body: some View {
         VStack(spacing: 5) {
-            ZStack {
-                Circle()
-                    .fill(AppPalette.actionGradient)
-                    .shadow(color: AppPalette.acid.opacity(0.22), radius: 9, y: 5)
-
-                if contact.contactPhotoAvailable {
-                    Image(systemName: "person.crop.circle.fill")
-                        .font(.title3.weight(.black))
-                        .foregroundStyle(AppPalette.ink)
-                } else {
-                    Text(contact.initials.isEmpty ? "?" : contact.initials)
-                        .font(.system(size: 15, weight: .black, design: .rounded))
-                        .foregroundStyle(AppPalette.ink)
-                        .minimumScaleFactor(0.7)
-                }
-            }
-            .frame(width: min(size.width, 58), height: min(size.width, 58))
-            .overlay { Circle().stroke(Color.white.opacity(0.18), lineWidth: 1) }
+            ContactAvatarImage(contact: contact, size: min(size.width, 58), isHighlighted: contact.isKeeper)
 
             if showsName {
                 Text(contact.displayName)

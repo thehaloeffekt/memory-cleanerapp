@@ -16,6 +16,7 @@ nonisolated struct ContactCleanupItem: Identifiable, Hashable, Sendable {
     let department: String?
     let birthday: String?
     let contactPhotoAvailable: Bool
+    let contactPhotoData: Data?
     let sourceAccount: String?
     let detailFields: [String]
     let mergePreviewFields: [String]
@@ -59,9 +60,11 @@ nonisolated struct ContactDetailField: Identifiable, Hashable, Sendable {
 
 nonisolated struct ContactMergePreview: Identifiable, Hashable, Sendable {
     let id: String
+    let groupID: String
     let title: String
     let primaryName: String
     let primaryInitials: String
+    let primaryPhotoData: Data?
     let contactCount: Int
     let selectedContactCount: Int
     let confidenceLabel: String
@@ -78,6 +81,10 @@ nonisolated struct ContactMergePreview: Identifiable, Hashable, Sendable {
         sourceContacts.count
     }
 
+    var sourceContactIdentifiers: Set<String> {
+        Set(sourceContacts.map(\.contactIdentifier))
+    }
+
     var hasConflicts: Bool {
         !conflictSections.isEmpty
     }
@@ -85,9 +92,7 @@ nonisolated struct ContactMergePreview: Identifiable, Hashable, Sendable {
     static func make(for group: ContactCleanupGroup, selectedContactIDs: Set<String>? = nil) -> ContactMergePreview {
         let selectedContacts: [ContactCleanupItem]
         if let selectedContactIDs {
-            let keeperContacts = group.contacts.filter(\.isKeeper)
-            let mergeContacts = group.contacts.filter { selectedContactIDs.contains($0.id) }
-            selectedContacts = ContactMergePreview.uniqueContacts(keeperContacts + mergeContacts)
+            selectedContacts = group.contacts.filter { selectedContactIDs.contains($0.id) }
         } else {
             selectedContacts = group.contacts
         }
@@ -99,9 +104,11 @@ nonisolated struct ContactMergePreview: Identifiable, Hashable, Sendable {
 
         return ContactMergePreview(
             id: "preview-\(group.id)-\(contacts.map(\.id).joined(separator: "-"))".stableContactSectionIdentifier,
+            groupID: group.id,
             title: group.title,
             primaryName: primary.displayName,
             primaryInitials: primary.initials,
+            primaryPhotoData: primary.contactPhotoData,
             contactCount: group.contacts.count,
             selectedContactCount: contacts.count,
             confidenceLabel: group.confidence.contactConfidenceLabel,

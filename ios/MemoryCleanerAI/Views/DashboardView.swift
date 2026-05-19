@@ -107,12 +107,6 @@ struct DashboardView: View {
                 .blur(radius: 42)
                 .offset(x: 58, y: -70)
         }
-        .overlay(alignment: .topLeading) {
-            Image(systemName: "sparkles")
-                .font(.caption.weight(.black))
-                .foregroundStyle(AppPalette.acid.opacity(0.70))
-                .padding(16)
-        }
         .memoryCard(cornerRadius: 38)
     }
 

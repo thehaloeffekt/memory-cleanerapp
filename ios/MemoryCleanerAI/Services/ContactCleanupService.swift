@@ -16,6 +16,86 @@ nonisolated enum ContactCleanupService {
         }
     }
 
+    static func mergeContacts(sourceIdentifiers: [String]) async throws -> ContactMergeOperationResult {
+        let uniqueIdentifiers = Array(NSOrderedSet(array: sourceIdentifiers).compactMap { $0 as? String })
+        guard uniqueIdentifiers.count >= 2 else { throw ContactMutationError.notEnoughContacts }
+        guard currentAccess().canRead else { throw ContactMutationError.permissionDenied }
+
+        return try await Task.detached(priority: .userInitiated) {
+            let store = CNContactStore()
+            let sourceContacts = try fetchContacts(with: uniqueIdentifiers, store: store, includeNotes: true)
+            guard sourceContacts.count >= 2 else { throw ContactMutationError.notEnoughContacts }
+
+            let primaryContact = sourceContacts.max { lhs, rhs in
+                contactQualityScore(lhs) < contactQualityScore(rhs)
+            } ?? sourceContacts[0]
+            guard let mergedContact = primaryContact.mutableCopy() as? CNMutableContact else {
+                throw ContactMutationError.systemFailure
+            }
+
+            applyMergedValues(from: sourceContacts, to: mergedContact)
+
+            let saveRequest = CNSaveRequest()
+            saveRequest.transactionAuthor = "Memory Cleaner AI"
+            saveRequest.update(mergedContact)
+
+            for duplicate in sourceContacts where duplicate.identifier != primaryContact.identifier {
+                guard let mutableDuplicate = duplicate.mutableCopy() as? CNMutableContact else { continue }
+                saveRequest.delete(mutableDuplicate)
+            }
+
+            #if DEBUG
+            print("[ContactsMerge] merging \(sourceContacts.count) contacts into \(primaryContact.identifier); deleting \(max(0, sourceContacts.count - 1)) duplicates")
+            #endif
+
+            do {
+                try store.execute(saveRequest)
+            } catch {
+                #if DEBUG
+                print("[ContactsMerge] merge failed: \(error.localizedDescription)")
+                #endif
+                throw ContactMutationError.saveFailed(error.localizedDescription)
+            }
+
+            return ContactMergeOperationResult(
+                mergedContactIdentifier: primaryContact.identifier,
+                removedContactIdentifiers: Set(sourceContacts.map(\.identifier).filter { $0 != primaryContact.identifier })
+            )
+        }.value
+    }
+
+    static func deleteContact(identifier: String) async throws -> ContactDeleteOperationResult {
+        guard !identifier.isEmpty else { throw ContactMutationError.notEnoughContacts }
+        guard currentAccess().canRead else { throw ContactMutationError.permissionDenied }
+
+        return try await Task.detached(priority: .userInitiated) {
+            let store = CNContactStore()
+            let contacts = try fetchContacts(with: [identifier], store: store, includeNotes: false)
+            guard let contact = contacts.first, let mutableContact = contact.mutableCopy() as? CNMutableContact else {
+                throw ContactMutationError.contactNotFound
+            }
+
+            let saveRequest = CNSaveRequest()
+            saveRequest.transactionAuthor = "Memory Cleaner AI"
+            saveRequest.delete(mutableContact)
+
+            #if DEBUG
+            print("[ContactsDelete] deleting contact \(identifier)")
+            #endif
+
+            do {
+                try store.execute(saveRequest)
+            } catch {
+                #if DEBUG
+                print("[ContactsDelete] delete failed: \(error.localizedDescription)")
+                #endif
+                throw ContactMutationError.saveFailed(error.localizedDescription)
+            }
+
+            return ContactDeleteOperationResult(deletedContactIdentifier: identifier)
+        }.value
+    }
+
     static func scanAllContacts(
         progressHandler: @escaping @MainActor @Sendable (ContactScanProgress) -> Void
     ) async -> ContactScanResult {
@@ -82,6 +162,163 @@ nonisolated enum ContactCleanupService {
         )
     }
 
+    private static func fetchContacts(with identifiers: [String], store: CNContactStore, includeNotes: Bool) throws -> [CNContact] {
+        var requestedIdentifiers = Set(identifiers)
+        var contacts: [CNContact] = []
+        let request = CNContactFetchRequest(keysToFetch: mutationKeys(includeNotes: includeNotes))
+        request.unifyResults = false
+        request.sortOrder = .none
+
+        do {
+            try store.enumerateContacts(with: request) { contact, stop in
+                if requestedIdentifiers.contains(contact.identifier) {
+                    contacts.append(contact)
+                    requestedIdentifiers.remove(contact.identifier)
+                    if requestedIdentifiers.isEmpty { stop.pointee = true }
+                }
+            }
+        } catch {
+            if includeNotes {
+                return try fetchContacts(with: identifiers, store: store, includeNotes: false)
+            }
+            throw ContactMutationError.fetchFailed(error.localizedDescription)
+        }
+
+        return contacts.sorted { lhs, rhs in
+            guard let lhsIndex = identifiers.firstIndex(of: lhs.identifier), let rhsIndex = identifiers.firstIndex(of: rhs.identifier) else {
+                return lhs.identifier < rhs.identifier
+            }
+            return lhsIndex < rhsIndex
+        }
+    }
+
+    private static func mutationKeys(includeNotes: Bool) -> [CNKeyDescriptor] {
+        var keys: [CNKeyDescriptor] = [
+            CNContactIdentifierKey as CNKeyDescriptor,
+            CNContactGivenNameKey as CNKeyDescriptor,
+            CNContactMiddleNameKey as CNKeyDescriptor,
+            CNContactFamilyNameKey as CNKeyDescriptor,
+            CNContactNicknameKey as CNKeyDescriptor,
+            CNContactOrganizationNameKey as CNKeyDescriptor,
+            CNContactJobTitleKey as CNKeyDescriptor,
+            CNContactDepartmentNameKey as CNKeyDescriptor,
+            CNContactPhoneNumbersKey as CNKeyDescriptor,
+            CNContactEmailAddressesKey as CNKeyDescriptor,
+            CNContactPostalAddressesKey as CNKeyDescriptor,
+            CNContactBirthdayKey as CNKeyDescriptor,
+            CNContactDatesKey as CNKeyDescriptor,
+            CNContactUrlAddressesKey as CNKeyDescriptor,
+            CNContactSocialProfilesKey as CNKeyDescriptor,
+            CNContactImageDataAvailableKey as CNKeyDescriptor,
+            CNContactThumbnailImageDataKey as CNKeyDescriptor,
+            CNContactImageDataKey as CNKeyDescriptor
+        ]
+        if includeNotes {
+            keys.append(CNContactNoteKey as CNKeyDescriptor)
+        }
+        return keys
+    }
+
+    private static func applyMergedValues(from contacts: [CNContact], to mergedContact: CNMutableContact) {
+        let bestContact = contacts.max { lhs, rhs in contactQualityScore(lhs) < contactQualityScore(rhs) } ?? contacts[0]
+
+        mergedContact.givenName = preferredString(current: mergedContact.givenName, fallback: bestContact.givenName, contacts: contacts.map(\.givenName))
+        mergedContact.middleName = preferredString(current: mergedContact.middleName, fallback: bestContact.middleName, contacts: contacts.map(\.middleName))
+        mergedContact.familyName = preferredString(current: mergedContact.familyName, fallback: bestContact.familyName, contacts: contacts.map(\.familyName))
+        mergedContact.nickname = preferredString(current: mergedContact.nickname, fallback: bestContact.nickname, contacts: contacts.map(\.nickname))
+        mergedContact.organizationName = preferredString(current: mergedContact.organizationName, fallback: bestContact.organizationName, contacts: contacts.map(\.organizationName))
+        mergedContact.jobTitle = preferredString(current: mergedContact.jobTitle, fallback: bestContact.jobTitle, contacts: contacts.map(\.jobTitle))
+        mergedContact.departmentName = preferredString(current: mergedContact.departmentName, fallback: bestContact.departmentName, contacts: contacts.map(\.departmentName))
+        mergedContact.birthday = mergedContact.birthday ?? bestContact.birthday ?? contacts.compactMap(\.birthday).first
+        mergedContact.phoneNumbers = uniqueLabeledValues(contacts.flatMap(\.phoneNumbers), key: { labeledValue in
+            "\(labeledValue.label ?? "")|\(normalizePhone(labeledValue.value.stringValue))"
+        })
+        mergedContact.emailAddresses = uniqueLabeledValues(contacts.flatMap(\.emailAddresses), key: { labeledValue in
+            "\(labeledValue.label ?? "")|\(normalizeEmail(String(labeledValue.value)))"
+        })
+        mergedContact.postalAddresses = uniqueLabeledValues(contacts.flatMap(\.postalAddresses), key: { labeledValue in
+            "\(labeledValue.label ?? "")|\(postalAddressText(labeledValue.value).normalizedContactMergeKey)"
+        })
+        mergedContact.dates = uniqueLabeledValues(contacts.flatMap(\.dates), key: { labeledValue in
+            "\(labeledValue.label ?? "")|\(dateKey(labeledValue.value as DateComponents))"
+        })
+        mergedContact.urlAddresses = uniqueLabeledValues(contacts.flatMap(\.urlAddresses), key: { labeledValue in
+            "\(labeledValue.label ?? "")|\(String(labeledValue.value).normalizedContactMergeKey)"
+        })
+        mergedContact.socialProfiles = uniqueLabeledValues(contacts.flatMap(\.socialProfiles), key: { labeledValue in
+            let profile = labeledValue.value
+            return "\(labeledValue.label ?? "")|\(profile.service.normalizedContactMergeKey)|\(profile.username.normalizedContactMergeKey)|\(profile.urlString.normalizedContactMergeKey)"
+        })
+
+        if mergedContact.imageData == nil {
+            mergedContact.imageData = contacts.compactMap(\.imageData).first
+        }
+
+        if contacts.allSatisfy({ $0.isKeyAvailable(CNContactNoteKey) }) {
+            let notes = contacts.map(\.note).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            let uniqueNotes = uniqueStrings(notes)
+            if !uniqueNotes.isEmpty {
+                mergedContact.note = uniqueNotes.joined(separator: "\n\n")
+            }
+        }
+    }
+
+    private static func contactQualityScore(_ contact: CNContact) -> Int {
+        var score = 0
+        if !contact.givenName.isEmpty || !contact.familyName.isEmpty { score += 24 }
+        score += min(28, contact.phoneNumbers.count * 7)
+        score += min(24, contact.emailAddresses.count * 6)
+        if contact.imageDataAvailable { score += 10 }
+        if !contact.organizationName.isEmpty { score += 7 }
+        if !contact.jobTitle.isEmpty { score += 5 }
+        score += min(12, (contact.postalAddresses.count + contact.urlAddresses.count + contact.socialProfiles.count) * 3)
+        return score
+    }
+
+    private static func preferredString(current: String, fallback: String, contacts: [String]) -> String {
+        if !current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return current }
+        if !fallback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return fallback }
+        return contacts.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? ""
+    }
+
+    private static func uniqueLabeledValues<Value>(_ values: [CNLabeledValue<Value>], key: (CNLabeledValue<Value>) -> String) -> [CNLabeledValue<Value>] {
+        var seen = Set<String>()
+        var output: [CNLabeledValue<Value>] = []
+        output.reserveCapacity(values.count)
+        for value in values {
+            let normalizedKey = key(value)
+            guard !normalizedKey.isEmpty, !seen.contains(normalizedKey) else { continue }
+            seen.insert(normalizedKey)
+            output.append(value)
+        }
+        return output
+    }
+
+    private static func uniqueStrings(_ strings: [String]) -> [String] {
+        var seen = Set<String>()
+        var output: [String] = []
+        for string in strings {
+            let key = string.normalizedContactMergeKey
+            guard !key.isEmpty, !seen.contains(key) else { continue }
+            seen.insert(key)
+            output.append(string)
+        }
+        return output
+    }
+
+    private static func postalAddressText(_ address: CNPostalAddress) -> String {
+        [address.street, address.city, address.state, address.postalCode, address.country]
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+    }
+
+    private static func dateKey(_ components: DateComponents) -> String {
+        [components.year, components.month, components.day]
+            .map { $0.map(String.init) ?? "" }
+            .joined(separator: "-")
+    }
+
     private static func fetchAllContactInfos(progress: @escaping @Sendable (Int) -> Void) -> [ContactInfo] {
         let keys: [CNKeyDescriptor] = [
             CNContactIdentifierKey as CNKeyDescriptor,
@@ -99,7 +336,9 @@ nonisolated enum ContactCleanupService {
             CNContactDatesKey as CNKeyDescriptor,
             CNContactUrlAddressesKey as CNKeyDescriptor,
             CNContactSocialProfilesKey as CNKeyDescriptor,
-            CNContactImageDataAvailableKey as CNKeyDescriptor
+            CNContactImageDataAvailableKey as CNKeyDescriptor,
+            CNContactThumbnailImageDataKey as CNKeyDescriptor,
+            CNContactImageDataKey as CNKeyDescriptor
         ]
         let request = CNContactFetchRequest(keysToFetch: keys)
         request.unifyResults = false
@@ -304,6 +543,7 @@ nonisolated enum ContactCleanupService {
             department: contact.departmentName.trimmedNil,
             birthday: contact.birthdayText,
             contactPhotoAvailable: contact.hasAvatar,
+            contactPhotoData: contact.thumbnailImageData,
             sourceAccount: contact.sourceAccount,
             detailFields: contact.detailFields,
             mergePreviewFields: contact.mergePreviewFields,
@@ -452,6 +692,52 @@ nonisolated struct ContactScanResult: Sendable {
     let groups: [ContactCleanupGroup]
 }
 
+nonisolated struct ContactMergeOperationResult: Sendable {
+    let mergedContactIdentifier: String
+    let removedContactIdentifiers: Set<String>
+}
+
+nonisolated struct ContactDeleteOperationResult: Sendable {
+    let deletedContactIdentifier: String
+}
+
+nonisolated enum ContactMutationError: LocalizedError, Sendable {
+    case permissionDenied
+    case notEnoughContacts
+    case contactNotFound
+    case fetchFailed(String)
+    case saveFailed(String)
+    case systemFailure
+
+    var errorDescription: String? {
+        switch self {
+        case .permissionDenied:
+            "Memory Cleaner AI needs Contacts access to merge or delete duplicate contacts."
+        case .notEnoughContacts:
+            "Select at least two contacts from the duplicate group before merging."
+        case .contactNotFound:
+            "This contact could not be found in your Contacts app."
+        case .fetchFailed:
+            "Memory Cleaner AI could not read the selected contacts."
+        case .saveFailed:
+            "Memory Cleaner AI could not save changes to your Contacts app."
+        case .systemFailure:
+            "The Contacts app could not complete this operation."
+        }
+    }
+
+    var recoverySuggestion: String? {
+        switch self {
+        case .permissionDenied:
+            "Open Settings and allow Contacts access, then try again."
+        case .fetchFailed(let message), .saveFailed(let message):
+            message.isEmpty ? "Please try again." : message
+        default:
+            "Your contacts were not changed. Please try again."
+        }
+    }
+}
+
 nonisolated struct ContactScanProgress: Sendable {
     let stage: ContactScanStage
     let scannedCount: Int
@@ -511,6 +797,7 @@ nonisolated private struct ContactInfo: Hashable, Sendable {
     let websiteFields: [ContactDetailField]
     let socialProfileFields: [ContactDetailField]
     let hasAvatar: Bool
+    let thumbnailImageData: Data?
     let sourceAccount: String?
 
     init(contact: CNContact) {
@@ -551,6 +838,7 @@ nonisolated private struct ContactInfo: Hashable, Sendable {
         self.websiteFields = ContactInfo.websiteFields(from: contact.urlAddresses)
         self.socialProfileFields = ContactInfo.socialFields(from: contact.socialProfiles)
         self.hasAvatar = contact.imageDataAvailable
+        self.thumbnailImageData = contact.thumbnailImageData ?? contact.imageData
         self.sourceAccount = nil
     }
 
@@ -754,5 +1042,13 @@ nonisolated private extension String {
     var trimmedNil: String? {
         let value = trimmingCharacters(in: .whitespacesAndNewlines)
         return value.isEmpty ? nil : value
+    }
+
+    var normalizedContactMergeKey: String {
+        folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            .lowercased()
+            .components(separatedBy: CharacterSet.whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
     }
 }

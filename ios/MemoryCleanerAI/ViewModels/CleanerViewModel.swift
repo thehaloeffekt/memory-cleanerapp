@@ -504,6 +504,28 @@ final class CleanerViewModel {
         pulseSeed += 1
     }
 
+    func applyMergedContactIdentifiers(_ contactIdentifiers: Set<String>) {
+        applyRemovedContactIdentifiers(contactIdentifiers)
+    }
+
+    func applyDeletedContactIdentifier(_ contactIdentifier: String) {
+        applyRemovedContactIdentifiers([contactIdentifier])
+    }
+
+    private func applyRemovedContactIdentifiers(_ contactIdentifiers: Set<String>) {
+        guard !contactIdentifiers.isEmpty else { return }
+        clusters = Self.validReviewClusters(from: clusters.compactMap { cluster in
+            Self.removingContactIdentifiers(contactIdentifiers, from: cluster)
+        })
+        selectedContactIDsByCluster.removeAll()
+        if let selectedCluster {
+            self.selectedCluster = Self.removingContactIdentifiers(contactIdentifiers, from: selectedCluster)
+        }
+        removedItems += contactIdentifiers.count
+        persistCachedScanResults()
+        pulseSeed += 1
+    }
+
     func photoSelection(for clusterID: String, defaultIDs: Set<String>) -> Set<String> {
         selectedPhotoIDsByCluster[clusterID] ?? defaultIDs
     }
@@ -526,6 +548,21 @@ final class CleanerViewModel {
 
     func saveVideoSelection(_ selectedIDs: Set<String>, for clusterID: String) {
         selectedVideoIDsByCluster[clusterID] = selectedIDs
+    }
+
+    func refreshDuplicateContactsOnly() async {
+        contactAccess = ContactCleanupService.currentAccess()
+        guard contactAccess.canRead else { return }
+        let contactResult = await ContactCleanupService.scanAllContacts { _ in }
+        let contactCluster = ContactCleanupService.makeCluster(from: contactResult, access: contactAccess)
+        clusters = Self.validReviewClusters(from: Self.deduplicatedReviewClusters(clusters.filter { $0.kind != .contacts } + [contactCluster]))
+        if selectedCluster?.kind == .contacts {
+            selectedCluster = contactCluster.contactGroups.isEmpty ? nil : contactCluster
+        }
+        selectedContactIDsByCluster.removeAll()
+        lastScanDate = Date()
+        persistCachedScanResults()
+        pulseSeed += 1
     }
 
     func restoreDemo() {
@@ -752,6 +789,46 @@ final class CleanerViewModel {
         case .contacts:
             return cluster
         }
+    }
+
+    private static func removingContactIdentifiers(_ contactIdentifiers: Set<String>, from cluster: CleanerCluster) -> CleanerCluster? {
+        guard cluster.kind == .contacts, !contactIdentifiers.isEmpty else { return cluster }
+        let groups = cluster.contactGroups.compactMap { group -> ContactCleanupGroup? in
+            let remainingContacts = group.contacts.filter { !contactIdentifiers.contains($0.contactIdentifier) }
+            guard remainingContacts.count >= 2 else { return nil }
+            return ContactCleanupGroup(
+                id: group.id,
+                title: "\(remainingContacts.count) Duplicate Contacts",
+                subtitle: group.subtitle,
+                contacts: remainingContacts,
+                recommendedKeeperID: remainingContacts.first(where: \.isKeeper)?.contactIdentifier ?? remainingContacts.max { $0.qualityScore < $1.qualityScore }?.contactIdentifier,
+                suggestedAction: group.suggestedAction,
+                confidence: group.confidence,
+                matchReason: group.matchReason
+            )
+        }
+        let itemCount = Set(groups.flatMap { group in group.contacts.map(\.contactIdentifier) }).count
+        let summary = ContactsScanSummary(
+            duplicateGroupCount: groups.count,
+            contactsReviewed: itemCount,
+            recommendedMergeCount: groups.reduce(0) { $0 + max(0, $1.contacts.count - 1) },
+            incompleteContactCount: groups.flatMap(\.contacts).filter { $0.phoneNumber == nil || $0.emailAddress == nil }.count,
+            emptyContactCount: 0,
+            cleanupActionCount: groups.reduce(0) { $0 + max(0, $1.contacts.count - 1) }
+        )
+        guard !groups.isEmpty else { return nil }
+        return CleanerCluster(
+            id: canonicalClusterID(for: cluster.kind, originalID: cluster.id),
+            kind: cluster.kind,
+            title: cluster.title,
+            subtitle: "\(groups.count) duplicate contact groups found",
+            itemCount: itemCount,
+            reclaimableMB: 0,
+            confidence: cluster.confidence,
+            tiles: cluster.tiles,
+            contactGroups: groups,
+            contactsSummary: summary
+        )
     }
 
     private static func validReviewClusters(from clusters: [CleanerCluster]) -> [CleanerCluster] {
