@@ -58,6 +58,166 @@ struct ReviewSheetView: View {
     }
 
     var body: some View {
+        reviewLifecycleView
+    }
+
+    private var reviewLifecycleView: some View {
+        reviewAlertView
+            .tint(AppPalette.acid)
+            .sensoryFeedback(.selection, trigger: selectedTileIDs.count)
+            .sensoryFeedback(.selection, trigger: selectedContactIDs.count)
+            .sensoryFeedback(.selection, trigger: selectedVideoIDs.count)
+            .onChange(of: selectedTileIDs) { _, newValue in
+                viewModel.savePhotoSelection(newValue, for: cluster.id)
+            }
+            .onChange(of: selectedContactIDs) { _, newValue in
+                viewModel.saveContactSelection(newValue, for: cluster.id)
+            }
+            .onChange(of: selectedVideoIDs) { _, newValue in
+                viewModel.saveVideoSelection(newValue, for: cluster.id)
+            }
+            .onDisappear {
+                CompressionWakeLock.release("batch-compression")
+            }
+            .task(id: cluster.id) {
+                await prepareReviewMediaForDisplay()
+            }
+            .onChange(of: invalidMediaAssetIDs) { _, _ in
+                pruneInvalidSelections()
+            }
+    }
+
+    private var reviewAlertView: some View {
+        reviewMediaPresentationView
+            .alert(
+                "Delete This Contact?",
+                isPresented: $isShowingContactDeleteConfirmation
+            ) {
+                Button("Cancel", role: .cancel) { pendingContactDelete = nil }
+                Button("Delete Contact", role: .destructive) {
+                    guard let pendingContactDelete else { return }
+                    performContactDelete(pendingContactDelete.contact)
+                    self.pendingContactDelete = nil
+                }
+            } message: {
+                Text("This will delete only this contact from your Contacts app. This contact’s information will not be merged. This action may sync across your accounts if contacts syncing is enabled.")
+            }
+            .alert(
+                contactOperationNotice?.title ?? "Contacts Updated",
+                isPresented: contactOperationNoticeBinding
+            ) {
+                Button("Done", role: .cancel) { contactOperationNotice = nil }
+            } message: {
+                Text(contactOperationNotice?.message ?? "Your selected contacts were updated successfully.")
+            }
+            .alert(
+                contactOperationError?.title ?? "Could Not Update Contacts",
+                isPresented: contactOperationErrorBinding
+            ) {
+                if contactOperationError?.canOpenSettings == true {
+                    Button("Open Settings") {
+                        contactOperationError = nil
+                        handleContactsPermissionAction()
+                    }
+                }
+                Button("Cancel", role: .cancel) { contactOperationError = nil }
+            } message: {
+                Text(contactOperationError?.message ?? "Your contacts were not changed. Please check Contacts permission and try again.")
+            }
+            .alert(
+                "Compression Failed",
+                isPresented: compressionErrorBinding
+            ) {
+                Button("OK", role: .cancel) { compressionErrorMessage = nil }
+            } message: {
+                Text(compressionErrorMessage ?? "Please try again.")
+            }
+            .alert(
+                deleteErrorNotice?.title ?? "Could Not Delete Items",
+                isPresented: deleteErrorBinding
+            ) {
+                if let failedDeleteRequest {
+                    Button("Try Again") {
+                        let request = failedDeleteRequest
+                        deleteErrorNotice = nil
+                        self.failedDeleteRequest = nil
+                        confirmDeletionRequest(request)
+                    }
+                }
+                if deleteErrorNotice?.canUpdatePhotoAccess == true {
+                    Button("Update Photo Access") {
+                        deleteErrorNotice = nil
+                        failedDeleteRequest = nil
+                        openPhotoSettings()
+                    }
+                }
+                Button("Cancel", role: .cancel) {
+                    deleteErrorNotice = nil
+                    failedDeleteRequest = nil
+                }
+            } message: {
+                Text(deleteErrorNotice?.message ?? "Memory Cleaner AI could not move these items to Recently Deleted. Your photos/videos were not changed.")
+            }
+            .alert(
+                "Some Items Were Skipped",
+                isPresented: inaccessiblePhotoSkipBinding
+            ) {
+                Button("OK", role: .cancel) { inaccessiblePhotoSkipCount = 0 }
+            } message: {
+                Text("\(inaccessiblePhotoSkipCount) selected items could not be accessed and were removed from this cleanup selection. They were skipped and will not be included in cleanup actions.")
+            }
+    }
+
+    private var reviewMediaPresentationView: some View {
+        reviewContactPresentationView
+            .sheet(isPresented: $isShowingVideoCompressionPreview) {
+                videoCompressionPreviewSheet
+            }
+            .sheet(item: $pendingDeleteRequest) { request in
+                mediaDeletionConfirmationSheet(for: request)
+            }
+            .sheet(item: $cleanupCompletionNotice) { notice in
+                cleanupCompletionSheet(for: notice)
+            }
+            .sheet(isPresented: $isShowingRecentlyDeletedGuide) {
+                RecentlyDeletedGuideSheet(onOpenPhotos: openPhotosApp)
+                    .presentationDetents([.medium, .large])
+                    .presentationContentInteraction(.scrolls)
+            }
+    }
+
+    private var reviewContactPresentationView: some View {
+        reviewPreviewPresentationView
+            .sheet(item: $activeContactMergePreview) { preview in
+                contactMergePreviewSheet(for: preview)
+            }
+            .sheet(item: $activeBulkContactMergePreview) { bulkPreview in
+                contactBulkMergePreviewSheet(for: bulkPreview)
+            }
+    }
+
+    private var reviewPreviewPresentationView: some View {
+        reviewChromeView
+            .sheet(isPresented: $isShowingSortSheet) {
+                sortReviewSheet
+            }
+            .sheet(item: $previewPhotoContext) { context in
+                photoPreviewSheet(for: context)
+            }
+            .fullScreenCover(item: $previewVideo) { video in
+                videoDetailsSheet(for: video)
+            }
+    }
+
+    private var reviewChromeView: some View {
+        reviewBaseView
+            .toolbar(.hidden, for: .navigationBar)
+            .safeAreaInset(edge: .bottom) {
+                bottomActionBar
+            }
+    }
+
+    private var reviewBaseView: some View {
         ZStack {
             sheetBackground
 
@@ -86,265 +246,194 @@ struct ReviewSheetView: View {
                     .zIndex(6)
             }
         }
-        .toolbar(.hidden, for: .navigationBar)
-        .safeAreaInset(edge: .bottom) {
-                if isContactsCluster {
-                    contactsActionBar
-                } else if isCompressedVideoCluster {
-                    compressedVideoActionBar
-                } else if isVideoCluster {
-                    videoActionBar
-                } else {
-                    actionBar
-                }
-            }
-            .sheet(isPresented: $isShowingSortSheet) {
-                SortReviewSheetView(
-                    kind: cluster.kind,
-                    selectedOption: activeSort,
-                    onSelect: applySortOption
-                )
-                .presentationDetents([.medium, .large])
-                .presentationContentInteraction(.scrolls)
-            }
-            .sheet(item: $previewPhotoContext) { context in
-                PhotoPreviewSheetView(
-                    context: context,
-                    sectionLabel: navigationTitle,
-                    isSelected: selectedTileIDs.contains(context.tile.id),
-                    onKeepPhoto: { keepPhoto(context) },
-                    onSelectForDeletion: { selectPhotoForDeletion(from: context) },
-                    onMakeBestResult: { makeBestResult(from: context) },
-                    onRequestDeleteBestResult: { requestBestResultDeletion(from: context) },
-                    onUnavailable: { assetIdentifier in
-                        markMediaUnavailable(assetIdentifier)
-                        previewPhotoContext = nil
-                    }
-                )
-                .presentationDetents([.large])
-                .presentationContentInteraction(.scrolls)
-            }
-            .fullScreenCover(item: $previewVideo) { video in
-                VideoDetailsView(
-                    video: video,
-                    viewModel: viewModel,
-                    isSelected: selectedVideoIDs.contains(video.id),
-                    initialCompressionLevel: compressionLevel,
-                    onClose: { previewVideo = nil },
-                    onToggleSelection: { toggle(video) },
-                    onCompressionSaved: { result, moveOriginalToRecentlyDeleted in
-                        viewModel.recordCompressedVideoResult(result, moveOriginalToRecentlyDeleted: moveOriginalToRecentlyDeleted)
-                    },
-                    onUnavailable: { assetIdentifier in
-                        markMediaUnavailable(assetIdentifier)
-                        previewVideo = nil
-                    }
-                )
-            }
-            .sheet(item: $activeContactMergePreview) { preview in
-                ContactMergePreviewSheetView(
-                    preview: preview,
-                    mode: .singleGroup,
-                    onConfirm: {
-                        activeContactMergePreview = nil
-                        performContactMerge(preview)
-                    }
-                )
-                .presentationDetents([.large])
-                .presentationContentInteraction(.scrolls)
-            }
-            .sheet(item: $activeBulkContactMergePreview) { bulkPreview in
-                ContactBulkMergePreviewSheetView(
-                    bulkPreview: bulkPreview,
-                    onReviewGroup: { preview in
-                        activeBulkContactMergePreview = nil
-                        activeContactMergePreview = preview
-                    },
-                    onConfirm: {
-                        activeBulkContactMergePreview = nil
-                        performBulkContactMerge(bulkPreview)
-                    }
-                )
-                .presentationDetents([.large])
-                .presentationContentInteraction(.scrolls)
-            }
-        .alert(
-            "Delete This Contact?",
-            isPresented: $isShowingContactDeleteConfirmation
-        ) {
-            Button("Cancel", role: .cancel) { pendingContactDelete = nil }
-            Button("Delete Contact", role: .destructive) {
-                guard let pendingContactDelete else { return }
-                performContactDelete(pendingContactDelete.contact)
-                self.pendingContactDelete = nil
-            }
-        } message: {
-            Text("This will delete only this contact from your Contacts app. This contact’s information will not be merged. This action may sync across your accounts if contacts syncing is enabled.")
+    }
+
+    @ViewBuilder
+    private var bottomActionBar: some View {
+        if isContactsCluster {
+            contactsActionBar
+        } else if isCompressedVideoCluster {
+            compressedVideoActionBar
+        } else if isVideoCluster {
+            videoActionBar
+        } else {
+            actionBar
         }
-        .alert(
-            contactOperationNotice?.title ?? "Contacts Updated",
-            isPresented: Binding(
-                get: { contactOperationNotice != nil },
-                set: { newValue in
-                    if !newValue { contactOperationNotice = nil }
-                }
-            )
-        ) {
-            Button("Done", role: .cancel) { contactOperationNotice = nil }
-        } message: {
-            Text(contactOperationNotice?.message ?? "Your selected contacts were updated successfully.")
-        }
-        .alert(
-            contactOperationError?.title ?? "Could Not Update Contacts",
-            isPresented: Binding(
-                get: { contactOperationError != nil },
-                set: { newValue in
-                    if !newValue { contactOperationError = nil }
-                }
-            )
-        ) {
-            if contactOperationError?.canOpenSettings == true {
-                Button("Open Settings") {
-                    contactOperationError = nil
-                    handleContactsPermissionAction()
-                }
+    }
+
+    private var sortReviewSheet: some View {
+        SortReviewSheetView(
+            kind: cluster.kind,
+            selectedOption: activeSort,
+            onSelect: applySortOption
+        )
+        .presentationDetents([.medium, .large])
+        .presentationContentInteraction(.scrolls)
+    }
+
+    private func photoPreviewSheet(for context: PhotoPreviewContext) -> some View {
+        PhotoPreviewSheetView(
+            context: context,
+            sectionLabel: navigationTitle,
+            isSelected: selectedTileIDs.contains(context.tile.id),
+            onKeepPhoto: { keepPhoto(context) },
+            onSelectForDeletion: { selectPhotoForDeletion(from: context) },
+            onMakeBestResult: { makeBestResult(from: context) },
+            onRequestDeleteBestResult: { requestBestResultDeletion(from: context) },
+            onUnavailable: { assetIdentifier in
+                markMediaUnavailable(assetIdentifier)
+                previewPhotoContext = nil
             }
-            Button("Cancel", role: .cancel) { contactOperationError = nil }
-        } message: {
-            Text(contactOperationError?.message ?? "Your contacts were not changed. Please check Contacts permission and try again.")
-        }
-        .sheet(isPresented: $isShowingVideoCompressionPreview) {
-            VideoCompressionPreviewSheet(
-                videos: selectedVideos,
-                compressionLevel: compressionLevel,
-                compressedSizeProvider: compressedSizeMB(for:),
-                isCompressing: isCompressingBatchVideos,
-                progressState: batchCompressionProgress,
-                onKeepBoth: {
-                    completeVideoCompression(moveOriginalToRecentlyDeleted: false)
-                },
-                onReplaceOriginal: {
-                    completeVideoCompression(moveOriginalToRecentlyDeleted: true)
-                }
-            )
-            .presentationDetents([.large])
-            .presentationContentInteraction(.scrolls)
-        }
-        .sheet(item: $pendingDeleteRequest) { request in
-            MediaDeletionConfirmationSheet(
-                request: request,
-                isDeleting: isDeletingMedia,
-                onCancel: { pendingDeleteRequest = nil },
-                onConfirm: { confirmDeletionRequest(request) },
-                onOpenPhotos: openPhotosApp
-            )
-            .presentationDetents([.large])
-            .presentationContentInteraction(.scrolls)
-        }
-        .sheet(item: $cleanupCompletionNotice) { notice in
-            MediaCleanupCompletionSheet(
-                notice: notice,
-                onOpenPhotos: openPhotosApp,
-                onDone: { finishCleanupCompletion(notice) }
-            )
-            .presentationDetents([.medium, .large])
-            .presentationContentInteraction(.scrolls)
-        }
-        .sheet(isPresented: $isShowingRecentlyDeletedGuide) {
-            RecentlyDeletedGuideSheet(onOpenPhotos: openPhotosApp)
-                .presentationDetents([.medium, .large])
-                .presentationContentInteraction(.scrolls)
-        }
-        .alert(
-            "Compression Failed",
-            isPresented: Binding(
-                get: { compressionErrorMessage != nil },
-                set: { newValue in
-                    if !newValue { compressionErrorMessage = nil }
-                }
-            )
-        ) {
-            Button("OK", role: .cancel) { compressionErrorMessage = nil }
-        } message: {
-            Text(compressionErrorMessage ?? "Please try again.")
-        }
-        .alert(
-            deleteErrorNotice?.title ?? "Could Not Delete Items",
-            isPresented: Binding(
-                get: { deleteErrorNotice != nil },
-                set: { newValue in
-                    if !newValue {
-                        deleteErrorNotice = nil
-                        failedDeleteRequest = nil
-                    }
-                }
-            )
-        ) {
-            if let failedDeleteRequest {
-                Button("Try Again") {
-                    let request = failedDeleteRequest
-                    deleteErrorNotice = nil
-                    self.failedDeleteRequest = nil
-                    confirmDeletionRequest(request)
-                }
+        )
+        .presentationDetents([.large])
+        .presentationContentInteraction(.scrolls)
+    }
+
+    private func videoDetailsSheet(for video: VideoCleanupItem) -> some View {
+        VideoDetailsView(
+            video: video,
+            viewModel: viewModel,
+            isSelected: selectedVideoIDs.contains(video.id),
+            initialCompressionLevel: compressionLevel,
+            onClose: { previewVideo = nil },
+            onToggleSelection: { toggle(video) },
+            onCompressionSaved: { result, moveOriginalToRecentlyDeleted in
+                viewModel.recordCompressedVideoResult(result, moveOriginalToRecentlyDeleted: moveOriginalToRecentlyDeleted)
+            },
+            onUnavailable: { assetIdentifier in
+                markMediaUnavailable(assetIdentifier)
+                previewVideo = nil
             }
-            if deleteErrorNotice?.canUpdatePhotoAccess == true {
-                Button("Update Photo Access") {
+        )
+    }
+
+    private func contactMergePreviewSheet(for preview: ContactMergePreview) -> some View {
+        ContactMergePreviewSheetView(
+            preview: preview,
+            mode: .singleGroup,
+            onConfirm: {
+                activeContactMergePreview = nil
+                performContactMerge(preview)
+            }
+        )
+        .presentationDetents([.large])
+        .presentationContentInteraction(.scrolls)
+    }
+
+    private func contactBulkMergePreviewSheet(for bulkPreview: ContactBulkMergePreview) -> some View {
+        ContactBulkMergePreviewSheetView(
+            bulkPreview: bulkPreview,
+            onReviewGroup: { preview in
+                activeBulkContactMergePreview = nil
+                activeContactMergePreview = preview
+            },
+            onConfirm: {
+                activeBulkContactMergePreview = nil
+                performBulkContactMerge(bulkPreview)
+            }
+        )
+        .presentationDetents([.large])
+        .presentationContentInteraction(.scrolls)
+    }
+
+    private var videoCompressionPreviewSheet: some View {
+        VideoCompressionPreviewSheet(
+            videos: selectedVideos,
+            compressionLevel: compressionLevel,
+            compressedSizeProvider: compressedSizeMB(for:),
+            isCompressing: isCompressingBatchVideos,
+            progressState: batchCompressionProgress,
+            onKeepBoth: {
+                completeVideoCompression(moveOriginalToRecentlyDeleted: false)
+            },
+            onReplaceOriginal: {
+                completeVideoCompression(moveOriginalToRecentlyDeleted: true)
+            }
+        )
+        .presentationDetents([.large])
+        .presentationContentInteraction(.scrolls)
+    }
+
+    private func mediaDeletionConfirmationSheet(for request: MediaDeletionRequest) -> some View {
+        MediaDeletionConfirmationSheet(
+            request: request,
+            isDeleting: isDeletingMedia,
+            onCancel: { pendingDeleteRequest = nil },
+            onConfirm: { confirmDeletionRequest(request) },
+            onOpenPhotos: openPhotosApp
+        )
+        .presentationDetents([.large])
+        .presentationContentInteraction(.scrolls)
+    }
+
+    private func cleanupCompletionSheet(for notice: MediaCleanupCompletionNotice) -> some View {
+        MediaCleanupCompletionSheet(
+            notice: notice,
+            onOpenPhotos: openPhotosApp,
+            onDone: { finishCleanupCompletion(notice) }
+        )
+        .presentationDetents([.medium, .large])
+        .presentationContentInteraction(.scrolls)
+    }
+
+    private var contactOperationNoticeBinding: Binding<Bool> {
+        Binding(
+            get: { contactOperationNotice != nil },
+            set: { newValue in
+                if !newValue { contactOperationNotice = nil }
+            }
+        )
+    }
+
+    private var contactOperationErrorBinding: Binding<Bool> {
+        Binding(
+            get: { contactOperationError != nil },
+            set: { newValue in
+                if !newValue { contactOperationError = nil }
+            }
+        )
+    }
+
+    private var compressionErrorBinding: Binding<Bool> {
+        Binding(
+            get: { compressionErrorMessage != nil },
+            set: { newValue in
+                if !newValue { compressionErrorMessage = nil }
+            }
+        )
+    }
+
+    private var deleteErrorBinding: Binding<Bool> {
+        Binding(
+            get: { deleteErrorNotice != nil },
+            set: { newValue in
+                if !newValue {
                     deleteErrorNotice = nil
                     failedDeleteRequest = nil
-                    openPhotoSettings()
                 }
             }
-            Button("Cancel", role: .cancel) {
-                deleteErrorNotice = nil
-                failedDeleteRequest = nil
+        )
+    }
+
+    private var inaccessiblePhotoSkipBinding: Binding<Bool> {
+        Binding(
+            get: { inaccessiblePhotoSkipCount > 0 },
+            set: { newValue in
+                if !newValue { inaccessiblePhotoSkipCount = 0 }
             }
-        } message: {
-            Text(deleteErrorNotice?.message ?? "Memory Cleaner AI could not move these items to Recently Deleted. Your photos/videos were not changed.")
+        )
+    }
+
+    private func prepareReviewMediaForDisplay() async {
+        await validateVisibleMediaAssets()
+        guard !isContactsCluster, !isVideoCluster, !isCompressedVideoCluster, rawDisplayTiles.contains(where: { $0.assetIdentifier != nil }) else {
+            isPhotoGridPreparing = false
+            return
         }
-        .alert(
-            "Some Items Were Skipped",
-            isPresented: Binding(
-                get: { inaccessiblePhotoSkipCount > 0 },
-                set: { newValue in
-                    if !newValue { inaccessiblePhotoSkipCount = 0 }
-                }
-            )
-        ) {
-            Button("OK", role: .cancel) { inaccessiblePhotoSkipCount = 0 }
-        } message: {
-            Text("\(inaccessiblePhotoSkipCount) selected items could not be accessed and were removed from this cleanup selection. They were skipped and will not be included in cleanup actions.")
-        }
-        .tint(AppPalette.acid)
-        .sensoryFeedback(.selection, trigger: selectedTileIDs.count)
-        .sensoryFeedback(.selection, trigger: selectedContactIDs.count)
-        .sensoryFeedback(.selection, trigger: selectedVideoIDs.count)
-        .onChange(of: selectedTileIDs) { _, newValue in
-            viewModel.savePhotoSelection(newValue, for: cluster.id)
-        }
-        .onChange(of: selectedContactIDs) { _, newValue in
-            viewModel.saveContactSelection(newValue, for: cluster.id)
-        }
-        .onChange(of: selectedVideoIDs) { _, newValue in
-            viewModel.saveVideoSelection(newValue, for: cluster.id)
-        }
-        .onDisappear {
-            CompressionWakeLock.release("batch-compression")
-        }
-        .task(id: cluster.id) {
-            await validateVisibleMediaAssets()
-            guard !isContactsCluster, !isVideoCluster, !isCompressedVideoCluster, rawDisplayTiles.contains(where: { $0.assetIdentifier != nil }) else {
-                isPhotoGridPreparing = false
-                return
-            }
-            isPhotoGridPreparing = true
-            try? await Task.sleep(for: .milliseconds(180))
-            withAnimation(.smooth(duration: 0.22)) {
-                isPhotoGridPreparing = false
-            }
-        }
-        .onChange(of: invalidMediaAssetIDs) { _, _ in
-            pruneInvalidSelections()
+        isPhotoGridPreparing = true
+        try? await Task.sleep(for: .milliseconds(180))
+        withAnimation(.smooth(duration: 0.22)) {
+            isPhotoGridPreparing = false
         }
     }
 
