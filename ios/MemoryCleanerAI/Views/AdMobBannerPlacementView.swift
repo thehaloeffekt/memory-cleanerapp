@@ -94,6 +94,7 @@ struct AdMobBannerPlacementView: View {
                 AdMobBannerRepresentable(
                     adSize: adSize,
                     adUnitIdentifier: MonetizationConfig.activeBannerAdUnitIdentifier,
+                    rootViewController: UIApplication.shared.adMobTopMostViewController,
                     onLoaded: { didLoadAd = true },
                     onFailed: {
                         didLoadAd = false
@@ -117,20 +118,25 @@ private struct AdMobBannerRepresentable: UIViewRepresentable {
 
     let adSize: AdSize
     let adUnitIdentifier: String
+    let rootViewController: UIViewController?
     let onLoaded: () -> Void
     let onFailed: () -> Void
 
     func makeUIView(context: Context) -> BannerView {
         let banner = BannerView(adSize: adSize)
         banner.adUnitID = adUnitIdentifier
-        banner.rootViewController = UIApplication.shared.topMostViewController
+        banner.rootViewController = rootViewController
         banner.delegate = context.coordinator
-        banner.load(AdMobBannerRepresentable.nonPersonalizedRequest())
+        if rootViewController == nil {
+            Task { @MainActor in onFailed() }
+        } else {
+            banner.load(AdMobBannerRepresentable.nonPersonalizedRequest())
+        }
         return banner
     }
 
     func updateUIView(_ uiView: BannerView, context: Context) {
-        uiView.rootViewController = UIApplication.shared.topMostViewController
+        uiView.rootViewController = rootViewController
         if uiView.adSize.size != adSize.size {
             uiView.adSize = adSize
         }
@@ -171,28 +177,3 @@ private struct AdMobBannerRepresentable: UIViewRepresentable {
     }
 }
 
-private extension UIApplication {
-    var topMostViewController: UIViewController? {
-        connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .first { $0.isKeyWindow }?
-            .rootViewController?
-            .topMostPresentedViewController
-    }
-}
-
-private extension UIViewController {
-    var topMostPresentedViewController: UIViewController {
-        if let presentedViewController {
-            return presentedViewController.topMostPresentedViewController
-        }
-        if let navigationController = self as? UINavigationController, let visibleViewController = navigationController.visibleViewController {
-            return visibleViewController.topMostPresentedViewController
-        }
-        if let tabBarController = self as? UITabBarController, let selectedViewController = tabBarController.selectedViewController {
-            return selectedViewController.topMostPresentedViewController
-        }
-        return self
-    }
-}

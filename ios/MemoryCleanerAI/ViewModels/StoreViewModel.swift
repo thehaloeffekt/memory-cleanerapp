@@ -32,11 +32,17 @@ final class StoreViewModel {
     }
 
     init() {
+        RevenueCatConfigurationService.configure()
+        guard RevenueCatConfigurationService.isConfigured else {
+            accessLevel = .free
+            return
+        }
         Task { await listenForCustomerInfoUpdates() }
         Task { await refresh() }
     }
 
     func refresh() async {
+        guard ensureRevenueCatConfigured() else { return }
         guard !isLoading else { return }
         isLoading = true
         defer {
@@ -56,6 +62,7 @@ final class StoreViewModel {
     }
 
     func fetchOfferings(shouldAlertOnFailure: Bool = true) async {
+        guard ensureRevenueCatConfigured(shouldAlertOnFailure: shouldAlertOnFailure) else { return }
         guard !didLoadOfferings || offerings == nil else { return }
         do {
             offerings = try await Purchases.shared.offerings()
@@ -71,6 +78,7 @@ final class StoreViewModel {
     }
 
     func purchase(_ package: Package) async {
+        guard ensureRevenueCatConfigured(shouldAlertOnFailure: true) else { return }
         guard !isPurchasing else { return }
         isPurchasing = true
         defer { isPurchasing = false }
@@ -102,6 +110,7 @@ final class StoreViewModel {
     }
 
     func restorePurchases() async {
+        guard ensureRevenueCatConfigured(shouldAlertOnFailure: true) else { return }
         guard !isRestoring else { return }
         isRestoring = true
         defer { isRestoring = false }
@@ -120,6 +129,7 @@ final class StoreViewModel {
     }
 
     func refreshCustomerInfo() async {
+        guard ensureRevenueCatConfigured() else { return }
         do {
             let info = try await Purchases.shared.customerInfo()
             updateAccessLevel(from: info)
@@ -134,9 +144,26 @@ final class StoreViewModel {
     }
 
     private func listenForCustomerInfoUpdates() async {
+        guard ensureRevenueCatConfigured() else { return }
         for await info in Purchases.shared.customerInfoStream {
             updateAccessLevel(from: info)
         }
+    }
+
+    @discardableResult
+    private func ensureRevenueCatConfigured(shouldAlertOnFailure: Bool = false) -> Bool {
+        RevenueCatConfigurationService.configure()
+        guard RevenueCatConfigurationService.isConfigured else {
+            accessLevel = .free
+            if shouldAlertOnFailure {
+                alert = StoreAlert(
+                    title: "Store Unavailable",
+                    message: "Ad-free options could not be loaded right now. Please try again later."
+                )
+            }
+            return false
+        }
+        return true
     }
 
     private func package(matching productIdentifier: String) -> Package? {
