@@ -55,17 +55,20 @@ struct DashboardView: View {
                         .foregroundStyle(AppPalette.mutedText)
                         .lineSpacing(2)
                         .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .contentTransition(.opacity)
                 }
 
                 Spacer(minLength: 14)
 
                 ZStack {
                     StorageRingView(
-                        progress: viewModel.isScanning ? viewModel.scanProgress : viewModel.storageUsageProgress,
+                        progress: viewModel.isScanning ? viewModel.displayScanProgress : viewModel.storageUsageProgress,
                         lineWidth: 12,
                         size: 114,
                         tint: AppPalette.acid
                     )
+                    .animation(.smooth(duration: 0.34), value: viewModel.displayScanProgress)
 
                     Image(systemName: viewModel.phase == .cleaned ? "checkmark.seal.fill" : "wand.and.sparkles")
                         .font(.title2.weight(.black))
@@ -260,7 +263,7 @@ struct DashboardView: View {
                 statusLine(label: "Library", value: libraryConnectionText)
                 statusLine(label: "Status", value: viewModel.isScanning ? "Scanning…" : scanFreshnessText)
                 if viewModel.isScanning {
-                    statusLine(label: "Now", value: viewModel.scanProgressDetail)
+                    statusLine(label: "Now", value: viewModel.displayScanProgressDetail)
                     AnimatedScanLineView(height: 7)
                 }
             }
@@ -382,18 +385,25 @@ struct DashboardView: View {
                     .font(.caption.weight(.black))
                     .foregroundStyle(AppPalette.primaryText.opacity(0.86))
                 Spacer()
-                Text(viewModel.scanProgress.formatted(.percent.precision(.fractionLength(0))))
+                Text(viewModel.displayScanProgress.formatted(.percent.precision(.fractionLength(0))))
                     .font(.caption.weight(.black))
+                    .monospacedDigit()
                     .foregroundStyle(AppPalette.acid)
+                    .contentTransition(.numericText())
             }
             AnimatedScanLineView(height: 8)
-            Text(viewModel.scanProgressDetail)
+            Text(viewModel.displayScanProgressDetail)
                 .font(.caption2.weight(.black))
                 .foregroundStyle(AppPalette.mutedText)
-                .contentTransition(.numericText())
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .contentTransition(.opacity)
         }
         .padding(13)
         .premiumGlassControl(cornerRadius: 20)
+        .loadingShimmer(isActive: viewModel.isScanWarmupActive)
+        .animation(.smooth(duration: 0.26), value: viewModel.displayScanProgressDetail)
+        .animation(.smooth(duration: 0.30), value: viewModel.displayScanProgress)
     }
 
     private var privacyNote: some View {
@@ -483,7 +493,7 @@ struct DashboardView: View {
 
     private var heroValue: String {
         if viewModel.isScanning {
-            return viewModel.scanProgress.formatted(.percent.precision(.fractionLength(0)))
+            return viewModel.displayScanProgress.formatted(.percent.precision(.fractionLength(0)))
         }
         if !viewModel.hasCompletedScanResults {
             return "Ready"

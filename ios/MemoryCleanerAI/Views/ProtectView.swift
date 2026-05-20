@@ -146,13 +146,15 @@ struct ProtectView: View {
     private var scanStatusStrip: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(viewModel.scanStageText == "Starting scan…" ? "Starting private scan" : "Refreshing access and scan results")
+                Text(viewModel.isScanWarmupActive ? "Preparing private scan" : "Refreshing access and scan results")
                     .font(.caption.weight(.black))
                     .foregroundStyle(AppPalette.primaryText.opacity(0.86))
                 Spacer()
-                Text(viewModel.scanProgress.formatted(.percent.precision(.fractionLength(0))))
+                Text(viewModel.displayScanProgress.formatted(.percent.precision(.fractionLength(0))))
                     .font(.caption.weight(.black))
+                    .monospacedDigit()
                     .foregroundStyle(AppPalette.acid)
+                    .contentTransition(.numericText())
             }
 
             GeometryReader { geometry in
@@ -161,7 +163,7 @@ struct ProtectView: View {
                         .fill(AppPalette.divider.opacity(0.44))
                     Capsule()
                         .fill(AppPalette.actionGradient)
-                        .frame(width: max(18, geometry.size.width * viewModel.scanProgress))
+                        .frame(width: max(18, geometry.size.width * viewModel.displayScanProgress))
                         .loadingShimmer()
                         .shadow(color: AppPalette.acid.opacity(0.28), radius: 9)
                 }

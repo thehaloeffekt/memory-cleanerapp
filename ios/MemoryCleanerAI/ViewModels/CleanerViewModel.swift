@@ -94,6 +94,7 @@ final class CleanerViewModel {
     var snapshot: PhotoLibrarySnapshot = .empty
     var scanProgress: Double = 0
     var scanStageText: String = PhotoScanStage.readingLibrary.rawValue
+    var isScanWarmupActive: Bool = false
     var scannedPhotoCount: Int = 0
     var totalPhotoScanCount: Int = 0
     var scannedContactCount: Int = 0
@@ -265,7 +266,7 @@ final class CleanerViewModel {
     }
 
     var launchStatusText: String {
-        if isScanning { return scanProgressDetail }
+        if isScanning { return displayScanProgressDetail }
         if let lastScanDate {
             return "Last scanned \(lastScanDate.formatted(date: .omitted, time: .shortened))"
         }
@@ -292,6 +293,17 @@ final class CleanerViewModel {
         }
         guard totalPhotoScanCount > 0 else { return scanStageText }
         return "\(scanStageText) • \(scannedPhotoCount.compactCountFormatted)/\(totalPhotoScanCount.compactCountFormatted)"
+    }
+
+    var displayScanProgressDetail: String {
+        guard isScanning else { return access.displayMessage }
+        if isScanWarmupActive { return "Preparing your scan…" }
+        return scanProgressDetail
+    }
+
+    var displayScanProgress: Double {
+        guard isScanning else { return scanProgress }
+        return isScanWarmupActive ? max(scanProgress, 0.02) : scanProgress
     }
 
     func selectTab(_ tab: CleanerTab) {
@@ -398,8 +410,9 @@ final class CleanerViewModel {
         }
 
         phase = .scanning
-        scanProgress = 0
-        scanStageText = "Starting scan…"
+        isScanWarmupActive = true
+        scanProgress = 0.02
+        scanStageText = "Preparing your scan…"
         scannedPhotoCount = 0
         totalPhotoScanCount = 0
         scannedContactCount = 0
@@ -418,13 +431,13 @@ final class CleanerViewModel {
 
     private func allowScanFeedbackToRender() async {
         await Task.yield()
-        try? await Task.sleep(for: .milliseconds(90))
+        try? await Task.sleep(for: .milliseconds(520))
         await Task.yield()
     }
 
     private func performSmartScan(isAutomaticRefresh: Bool) async {
-        scanStageText = "Preparing scan…"
-        scanProgress = max(scanProgress, 0.01)
+        scanStageText = "Preparing your scan…"
+        scanProgress = max(scanProgress, 0.03)
         phase = .requestingAccess
 
         if access == .notDetermined && !isAutomaticRefresh {
@@ -441,6 +454,7 @@ final class CleanerViewModel {
 
         guard access.canRead || contactAccess.canRead else {
             phase = .ready
+            isScanWarmupActive = false
             scanProgress = 0
             scanStageText = "Scan Could Not Start"
             pulseSeed += 1
@@ -448,6 +462,7 @@ final class CleanerViewModel {
         }
 
         phase = .scanning
+        isScanWarmupActive = false
         scanStageText = PhotoScanStage.readingLibrary.rawValue
         scanProgress = 0.04
         await Task.yield()
@@ -512,6 +527,7 @@ final class CleanerViewModel {
             reviewPath.removeAll()
         }
         PhotoLibraryService.preheatThumbnails(for: clusters)
+        isScanWarmupActive = false
         scanProgress = 1
         phase = .ready
         lastScanDate = Date()
@@ -633,6 +649,7 @@ final class CleanerViewModel {
         cleanedMB = 0
         removedItems = 0
         phase = .ready
+        isScanWarmupActive = false
         scanProgress = 1
         scanStageText = PhotoScanStage.readingLibrary.rawValue
         scannedPhotoCount = 0

@@ -43,67 +43,69 @@ nonisolated enum PhotoLibraryService {
     ) async -> PhotoLibraryScanResult {
         await progressHandler(PhotoScanProgress(stage: .readingLibrary, scannedCount: 0, totalCount: 0, progress: 0.04))
 
-        let assets = fetchAllImageAssets()
-        let totalCount = assets.count
-        await progressHandler(PhotoScanProgress(stage: .readingLibrary, scannedCount: 0, totalCount: totalCount, progress: 0.10))
+        return await Task.detached(priority: .userInitiated) {
+            let assets = fetchAllImageAssets()
+            let totalCount = assets.count
+            await progressHandler(PhotoScanProgress(stage: .readingLibrary, scannedCount: 0, totalCount: totalCount, progress: 0.10))
 
-        var infos: [PhotoAssetInfo] = []
-        infos.reserveCapacity(totalCount)
-        var skippedUnavailableCount = 0
-        let progressStep = max(1, totalCount / 80)
+            var infos: [PhotoAssetInfo] = []
+            infos.reserveCapacity(totalCount)
+            var skippedUnavailableCount = 0
+            let progressStep = max(1, totalCount / 80)
 
-        for (index, asset) in assets.enumerated() {
-            if Task.isCancelled { break }
+            for (index, asset) in assets.enumerated() {
+                if Task.isCancelled { break }
 
-            let validation = MediaReviewValidationService.validatePhotoAsset(asset)
-            guard validation.isValid, let analysis = thumbnailAnalysis(for: asset) else {
-                skippedUnavailableCount += 1
-                continue
-            }
+                let validation = MediaReviewValidationService.validatePhotoAsset(asset)
+                guard validation.isValid, let analysis = thumbnailAnalysis(for: asset) else {
+                    skippedUnavailableCount += 1
+                    continue
+                }
 
-            infos.append(
-                PhotoAssetInfo(
-                    asset: asset,
-                    sourceIndex: index,
-                    visualHash: analysis.visualHash,
-                    focusScore: analysis.focusScore
-                )
-            )
-
-            if index % progressStep == 0 || index == totalCount - 1 {
-                let scannedCount = index + 1
-                let fraction = 0.10 + (Double(scannedCount) / Double(max(totalCount, 1)) * 0.48)
-                await progressHandler(
-                    PhotoScanProgress(
-                        stage: .findingExactDuplicates,
-                        scannedCount: scannedCount,
-                        totalCount: totalCount,
-                        progress: min(0.58, fraction)
+                infos.append(
+                    PhotoAssetInfo(
+                        asset: asset,
+                        sourceIndex: index,
+                        visualHash: analysis.visualHash,
+                        focusScore: analysis.focusScore
                     )
                 )
+
+                if index % progressStep == 0 || index == totalCount - 1 {
+                    let scannedCount = index + 1
+                    let fraction = 0.10 + (Double(scannedCount) / Double(max(totalCount, 1)) * 0.48)
+                    await progressHandler(
+                        PhotoScanProgress(
+                            stage: .findingExactDuplicates,
+                            scannedCount: scannedCount,
+                            totalCount: totalCount,
+                            progress: min(0.58, fraction)
+                        )
+                    )
+                }
             }
-        }
 
-        await progressHandler(PhotoScanProgress(stage: .detectingScreenshots, scannedCount: infos.count, totalCount: totalCount, progress: 0.62))
-        await progressHandler(PhotoScanProgress(stage: .findingReceipts, scannedCount: infos.count, totalCount: totalCount, progress: 0.66))
-        await progressHandler(PhotoScanProgress(stage: .checkingPhotoFocus, scannedCount: infos.count, totalCount: totalCount, progress: 0.70))
-        await progressHandler(PhotoScanProgress(stage: .findingSimilarPhotos, scannedCount: infos.count, totalCount: totalCount, progress: 0.78))
+            await progressHandler(PhotoScanProgress(stage: .detectingScreenshots, scannedCount: infos.count, totalCount: totalCount, progress: 0.62))
+            await progressHandler(PhotoScanProgress(stage: .findingReceipts, scannedCount: infos.count, totalCount: totalCount, progress: 0.66))
+            await progressHandler(PhotoScanProgress(stage: .checkingPhotoFocus, scannedCount: infos.count, totalCount: totalCount, progress: 0.70))
+            await progressHandler(PhotoScanProgress(stage: .findingSimilarPhotos, scannedCount: infos.count, totalCount: totalCount, progress: 0.78))
 
-        let groupedResult = makeGroupedRecommendations(from: infos)
+            let groupedResult = makeGroupedRecommendations(from: infos)
 
-        await progressHandler(PhotoScanProgress(stage: .preparingRecommendations, scannedCount: infos.count, totalCount: totalCount, progress: 0.88))
+            await progressHandler(PhotoScanProgress(stage: .preparingRecommendations, scannedCount: infos.count, totalCount: totalCount, progress: 0.88))
 
-        let snapshot = makeSnapshot(from: infos)
-        let clusters = makeScanClusters(
-            duplicateGroups: groupedResult.duplicateGroups,
-            similarGroups: groupedResult.similarGroups,
-            screenshotGroups: groupedResult.screenshotGroups,
-            blurryGroups: groupedResult.blurryGroups
-        )
+            let snapshot = makeSnapshot(from: infos)
+            let clusters = makeScanClusters(
+                duplicateGroups: groupedResult.duplicateGroups,
+                similarGroups: groupedResult.similarGroups,
+                screenshotGroups: groupedResult.screenshotGroups,
+                blurryGroups: groupedResult.blurryGroups
+            )
 
-        await progressHandler(PhotoScanProgress(stage: .preparingRecommendations, scannedCount: infos.count, totalCount: totalCount, progress: 1.0))
+            await progressHandler(PhotoScanProgress(stage: .preparingRecommendations, scannedCount: infos.count, totalCount: totalCount, progress: 1.0))
 
-        return PhotoLibraryScanResult(snapshot: snapshot, clusters: clusters, skippedUnavailableCount: skippedUnavailableCount)
+            return PhotoLibraryScanResult(snapshot: snapshot, clusters: clusters, skippedUnavailableCount: skippedUnavailableCount)
+        }.value
     }
 
     static func makeLiveClusters(from clusters: [CleanerCluster]) -> [CleanerCluster] {
