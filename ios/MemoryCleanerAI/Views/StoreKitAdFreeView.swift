@@ -1,8 +1,11 @@
+import StoreKit
 import SwiftUI
 
 struct StoreKitAdFreePaywallView: View {
     let purchaseManager: StoreKitPurchaseManager
     let onClose: () -> Void
+
+    @State private var isShowingManageSubscriptions: Bool = false
 
     var body: some View {
         ScrollView {
@@ -15,7 +18,7 @@ struct StoreKitAdFreePaywallView: View {
                         purchaseOption(
                             title: "Lifetime",
                             price: purchaseManager.lifetimePriceText,
-                            subtitle: "Remove ads forever",
+                            subtitle: "One-time unlock to remove ads forever",
                             badge: "Best value",
                             productID: .removeAdsForever,
                             isHighlighted: true
@@ -24,7 +27,7 @@ struct StoreKitAdFreePaywallView: View {
                         purchaseOption(
                             title: "Monthly",
                             price: purchaseManager.monthlyPriceText,
-                            subtitle: "Remove ads while active",
+                            subtitle: "$1.99/month to remove ads while active",
                             badge: "Flexible",
                             productID: .adFreeMonthly,
                             isHighlighted: false
@@ -33,6 +36,8 @@ struct StoreKitAdFreePaywallView: View {
                 }
 
                 restoreButton
+                manageSubscriptionButton
+                legalLinkGrid
                 legalFooter
             }
             .padding(.horizontal, 20)
@@ -44,6 +49,7 @@ struct StoreKitAdFreePaywallView: View {
         .safeAreaInset(edge: .top) {
             topBar
         }
+        .manageSubscriptionsSheet(isPresented: $isShowingManageSubscriptions)
         .task {
             await purchaseManager.loadProductsIfNeeded()
             await purchaseManager.refreshEntitlements()
@@ -93,7 +99,7 @@ struct StoreKitAdFreePaywallView: View {
                         .lineLimit(2)
                         .minimumScaleFactor(0.78)
 
-                    Text(purchaseManager.isAdFree ? purchaseManager.statusText : "Remove ads from Memory Cleaner AI using Apple’s native in-app purchase system.")
+                    Text(purchaseManager.isAdFree ? purchaseManager.statusText : "Remove ads from Memory Cleaner AI using Apple’s native StoreKit purchase system. Sandbox/TestFlight purchases never charge real money.")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(AppPalette.mutedText)
                         .lineSpacing(2)
@@ -102,8 +108,8 @@ struct StoreKitAdFreePaywallView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 benefitLine("No ads anywhere in the app", icon: "sparkles")
-                benefitLine("Cleaner review experience", icon: "checklist.checked")
-                benefitLine("Supports future improvements", icon: "heart.fill")
+                benefitLine("$1.99/month or $14.99 lifetime", icon: "tag.fill")
+                benefitLine("Apple sandbox-ready testing", icon: "checklist.checked")
             }
         }
         .padding(20)
@@ -177,13 +183,61 @@ struct StoreKitAdFreePaywallView: View {
         .disabled(purchaseManager.isRestoring)
     }
 
+    private var manageSubscriptionButton: some View {
+        Button {
+            isShowingManageSubscriptions = true
+        } label: {
+            Label("Manage Subscription", systemImage: "slider.horizontal.3")
+                .font(.headline.weight(.black))
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .foregroundStyle(AppPalette.acid)
+                .premiumGlassControl(cornerRadius: 26)
+        }
+        .buttonStyle(PremiumPressButtonStyle())
+    }
+
+    private var legalLinkGrid: some View {
+        HStack(spacing: 10) {
+            legalLinkButton(title: "Privacy Policy", icon: "hand.raised.fill", url: privacyPolicyURL)
+            legalLinkButton(title: "Terms", icon: "doc.text.fill", url: termsOfUseURL)
+        }
+    }
+
     private var legalFooter: some View {
-        Text("Purchases and restores are handled by Apple StoreKit 2. Monthly subscriptions renew automatically until canceled in your Apple ID settings. Lifetime unlock is a one-time non-consumable purchase.")
+        Text("Purchases and restores are handled by Apple StoreKit 2. Monthly subscriptions renew automatically until canceled in your Apple ID settings. Lifetime unlock is a one-time non-consumable purchase. Sandbox/TestFlight purchase testing does not charge real money.")
             .font(.caption2.weight(.medium))
             .foregroundStyle(AppPalette.mutedText)
             .multilineTextAlignment(.center)
             .lineSpacing(3)
             .padding(.horizontal, 8)
+    }
+
+    private var privacyPolicyURL: URL? {
+        URL(string: "https://saltersoftwaresolutions.com/apps/memory-cleaner-ai/privacy")
+    }
+
+    private var termsOfUseURL: URL? {
+        URL(string: "https://saltersoftwaresolutions.com/apps/memory-cleaner-ai/terms")
+    }
+
+    private func legalLinkButton(title: String, icon: String, url: URL?) -> some View {
+        Button {
+            guard let url else { return }
+            UIApplication.shared.open(url)
+        } label: {
+            Label(title, systemImage: icon)
+                .font(.caption.weight(.black))
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+                .foregroundStyle(AppPalette.primaryText)
+                .background(AppPalette.elevatedBase.opacity(0.66), in: .rect(cornerRadius: 23, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 23, style: .continuous)
+                        .stroke(AppPalette.border.opacity(0.58), lineWidth: 1)
+                }
+        }
+        .buttonStyle(PremiumPressButtonStyle())
     }
 
     private func benefitLine(_ text: String, icon: String) -> some View {

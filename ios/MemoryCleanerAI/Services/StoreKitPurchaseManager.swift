@@ -43,11 +43,11 @@ final class StoreKitPurchaseManager {
     var products: [Product] = []
     var isLoadingProducts: Bool = false
     var hasLoadedProducts: Bool = false
-    var isCheckingEntitlements: Bool = true
+    var isCheckingEntitlements: Bool = MonetizationFeatureFlags.ENABLE_MONETIZATION
     var isPurchasing: Bool = false
     var isRestoring: Bool = false
-    var isAdFree: Bool = UserDefaults.standard.bool(forKey: StoreKitPurchaseManager.persistedAdFreeKey)
-    var entitlementSource: AdFreeEntitlementSource = StoreKitPurchaseManager.persistedEntitlementSource()
+    var isAdFree: Bool = !MonetizationFeatureFlags.ENABLE_MONETIZATION || UserDefaults.standard.bool(forKey: StoreKitPurchaseManager.persistedAdFreeKey)
+    var entitlementSource: AdFreeEntitlementSource = MonetizationFeatureFlags.ENABLE_MONETIZATION ? StoreKitPurchaseManager.persistedEntitlementSource() : .none
     var statusMessage: StoreKitStatusMessage?
 
     @ObservationIgnored private var transactionUpdatesTask: Task<Void, Never>?
@@ -69,7 +69,16 @@ final class StoreKitPurchaseManager {
         return product.displayPrice + "/month"
     }
 
+    var isEntitlementKnown: Bool {
+        !isCheckingEntitlements
+    }
+
+    var canShowAds: Bool {
+        MonetizationFeatureFlags.canRequestAds && isEntitlementKnown && !isAdFree
+    }
+
     var statusText: String {
+        guard MonetizationFeatureFlags.ENABLE_MONETIZATION else { return "Monetization Off" }
         switch entitlementSource {
         case .lifetime:
             return "Lifetime Ad-Free Active"
@@ -81,6 +90,12 @@ final class StoreKitPurchaseManager {
     }
 
     init() {
+        guard MonetizationFeatureFlags.ENABLE_MONETIZATION else {
+            isCheckingEntitlements = false
+            isAdFree = true
+            return
+        }
+
         transactionUpdatesTask = listenForTransactionUpdates()
         Task {
             await refreshEntitlements()
@@ -93,6 +108,11 @@ final class StoreKitPurchaseManager {
     }
 
     func loadProductsIfNeeded() async {
+        guard MonetizationFeatureFlags.ENABLE_MONETIZATION else {
+            isLoadingProducts = false
+            hasLoadedProducts = true
+            return
+        }
         guard !hasLoadedProducts, !isLoadingProducts else { return }
         isLoadingProducts = true
         defer {
@@ -116,6 +136,10 @@ final class StoreKitPurchaseManager {
 
     @discardableResult
     func purchase(_ productID: StoreKitAdFreeProductID) async -> StoreKitPurchaseOutcome {
+        guard MonetizationFeatureFlags.ENABLE_MONETIZATION else {
+            statusMessage = StoreKitStatusMessage(title: "Purchases Disabled", message: "Ad-free purchases are temporarily unavailable, but the app will continue working normally.")
+            return .unavailable
+        }
         await loadProductsIfNeeded()
         guard let product = product(for: productID) else {
             statusMessage = StoreKitStatusMessage(
@@ -168,6 +192,10 @@ final class StoreKitPurchaseManager {
 
     @discardableResult
     func restorePurchases() async -> StoreKitPurchaseOutcome {
+        guard MonetizationFeatureFlags.ENABLE_MONETIZATION else {
+            statusMessage = StoreKitStatusMessage(title: "Restore Disabled", message: "Purchase restore is temporarily unavailable.")
+            return .unavailable
+        }
         isRestoring = true
         defer { isRestoring = false }
 
@@ -197,6 +225,12 @@ final class StoreKitPurchaseManager {
     }
 
     func refreshEntitlements() async {
+        guard MonetizationFeatureFlags.ENABLE_MONETIZATION else {
+            isCheckingEntitlements = false
+            isAdFree = true
+            entitlementSource = .none
+            return
+        }
         isCheckingEntitlements = true
         defer { isCheckingEntitlements = false }
 
