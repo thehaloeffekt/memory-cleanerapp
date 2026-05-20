@@ -30,11 +30,13 @@ struct ReviewQueueView: View {
                             ) {
                                 viewModel.openReview(cluster)
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .contentReveal(delay: min(0.16, Double(index) * 0.026))
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
 
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                     skippedItemsNotice
                         .contentReveal(delay: 0.10)
@@ -324,8 +326,8 @@ private struct ReviewCategoryCard: View {
                     }
                 }
             }
-            .padding(isFeatured ? 18 : 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+            .frame(maxWidth: .infinity, minHeight: cardMinimumHeight, alignment: .topLeading)
             .background(alignment: .topTrailing) {
                 Circle()
                     .fill(AppPalette.acid.opacity(isFeatured ? 0.22 : 0.13))
@@ -344,7 +346,12 @@ private struct ReviewCategoryCard: View {
             .opacity(isReviewed ? 0.66 : 1)
         }
         .buttonStyle(PremiumPressButtonStyle())
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityLabel("Open \(title) review")
+    }
+
+    private var cardMinimumHeight: CGFloat {
+        isFeatured ? 248 : 248
     }
 
     private var iconView: some View {

@@ -1673,7 +1673,10 @@ struct ReviewSheetView: View {
     }
 
     private var displayTiles: [PhotoTile] {
-        cluster.photoGroups.isEmpty ? sortedPhotoTiles(rawDisplayTiles) : sortedPhotoGroups.flatMap(\.tiles)
+        if cluster.kind.isManualPhotoReview || cluster.photoGroups.isEmpty {
+            return sortedPhotoTiles(rawDisplayTiles)
+        }
+        return sortedPhotoGroups.flatMap(\.tiles)
     }
 
     private var activePhotoGroups: [CleanerPhotoGroup] {
@@ -2059,9 +2062,21 @@ struct ReviewSheetView: View {
     }
 
     private func sortedPhotoGroups(_ groups: [CleanerPhotoGroup]) -> [CleanerPhotoGroup] {
-        groups.sorted { lhs, rhs in
-            comparePhotoGroups(lhs, rhs, using: activeSort)
-        }
+        groups
+            .map { group in
+                CleanerPhotoGroup(
+                    id: group.id,
+                    title: group.title,
+                    subtitle: group.subtitle,
+                    tiles: sortedPhotoTiles(group.tiles),
+                    recommendedKeeperID: group.recommendedKeeperID,
+                    reclaimableMB: group.reclaimableMB,
+                    confidence: group.confidence
+                )
+            }
+            .sorted { lhs, rhs in
+                comparePhotoGroups(lhs, rhs, using: activeSort)
+            }
     }
 
     private func sortedPhotoTiles(_ tiles: [PhotoTile]) -> [PhotoTile] {
@@ -2071,26 +2086,60 @@ struct ReviewSheetView: View {
     }
 
     private func sortedVideoGroups(_ groups: [VideoCleanupGroup]) -> [VideoCleanupGroup] {
-        groups
-            .map { group in
-                VideoCleanupGroup(
-                    id: group.id,
-                    title: group.title,
-                    subtitle: group.subtitle,
-                    videos: sortedVideos(group.videos),
-                    suggestedAction: group.suggestedAction,
-                    confidence: group.confidence
-                )
-            }
-            .sorted { lhs, rhs in
-                compareVideoGroups(lhs, rhs, using: activeSort)
-            }
+        if activeSort == .appRecommendations {
+            return groups
+                .map { group in
+                    VideoCleanupGroup(
+                        id: group.id,
+                        title: group.title,
+                        subtitle: group.subtitle,
+                        videos: sortedVideos(group.videos),
+                        suggestedAction: group.suggestedAction,
+                        confidence: group.confidence
+                    )
+                }
+                .sorted { lhs, rhs in
+                    compareVideoGroups(lhs, rhs, using: activeSort)
+                }
+        }
+
+        return globallySortedVideoGroups(from: groups)
     }
 
     private func sortedVideos(_ videos: [VideoCleanupItem]) -> [VideoCleanupItem] {
         videos.sorted { lhs, rhs in
             compareVideos(lhs, rhs, using: activeSort)
         }
+    }
+
+    private func globallySortedVideoGroups(from groups: [VideoCleanupGroup]) -> [VideoCleanupGroup] {
+        let sortedUniqueVideos = sortedVideos(uniqueVideoItems(groups.flatMap(\.videos)))
+        guard !sortedUniqueVideos.isEmpty else { return [] }
+
+        let chunkSize = 60
+        return stride(from: 0, to: sortedUniqueVideos.count, by: chunkSize).map { startIndex in
+            let endIndex = min(startIndex + chunkSize, sortedUniqueVideos.count)
+            let videos = Array(sortedUniqueVideos[startIndex..<endIndex])
+            let rangeText = sortedUniqueVideos.count > chunkSize ? " • Videos \(startIndex + 1)-\(endIndex)" : ""
+            return VideoCleanupGroup(
+                id: "\(cluster.id)-sorted-\(activeSort.rawValue)-\(startIndex / chunkSize)",
+                title: sortedUniqueVideos.count > chunkSize ? "\(navigationTitle) \((startIndex / chunkSize) + 1)" : navigationTitle,
+                subtitle: "Sorted by \(activeSort.title(for: cluster.kind))\(rangeText)",
+                videos: videos,
+                suggestedAction: "Manual Review",
+                confidence: groups.map(\.confidence).max() ?? cluster.confidence
+            )
+        }
+    }
+
+    private func uniqueVideoItems(_ videos: [VideoCleanupItem]) -> [VideoCleanupItem] {
+        var seenIDs = Set<String>()
+        var output: [VideoCleanupItem] = []
+        for video in videos where !seenIDs.contains(video.id) {
+            seenIDs.insert(video.id)
+            output.append(video)
+        }
+        return output
     }
 
     private func sortedContactGroups(_ groups: [ContactCleanupGroup]) -> [ContactCleanupGroup] {
@@ -2163,13 +2212,17 @@ struct ReviewSheetView: View {
     private func comparePhotoTiles(_ lhs: PhotoTile, _ rhs: PhotoTile, using option: ReviewSortOption) -> Bool {
         switch option {
         case .dateNewest:
-            return lhs.creationTime > rhs.creationTime
+            let lhsDate = validCreationTime(lhs.creationTime) ?? -Double.greatestFiniteMagnitude
+            let rhsDate = validCreationTime(rhs.creationTime) ?? -Double.greatestFiniteMagnitude
+            return lhsDate == rhsDate ? lhs.id.localizedStandardCompare(rhs.id) == .orderedAscending : lhsDate > rhsDate
         case .dateOldest:
-            return lhs.creationTime < rhs.creationTime
+            let lhsDate = validCreationTime(lhs.creationTime) ?? Double.greatestFiniteMagnitude
+            let rhsDate = validCreationTime(rhs.creationTime) ?? Double.greatestFiniteMagnitude
+            return lhsDate == rhsDate ? lhs.id.localizedStandardCompare(rhs.id) == .orderedAscending : lhsDate < rhsDate
         case .sizeLargest:
-            return lhs.estimatedSizeMB == rhs.estimatedSizeMB ? lhs.qualityScore < rhs.qualityScore : lhs.estimatedSizeMB > rhs.estimatedSizeMB
+            return lhs.estimatedSizeMB == rhs.estimatedSizeMB ? comparePhotoTiles(lhs, rhs, using: .dateNewest) : lhs.estimatedSizeMB > rhs.estimatedSizeMB
         case .sizeSmallest:
-            return lhs.estimatedSizeMB == rhs.estimatedSizeMB ? lhs.qualityScore > rhs.qualityScore : lhs.estimatedSizeMB < rhs.estimatedSizeMB
+            return lhs.estimatedSizeMB == rhs.estimatedSizeMB ? comparePhotoTiles(lhs, rhs, using: .dateOldest) : lhs.estimatedSizeMB < rhs.estimatedSizeMB
         case .location:
             let lhsLocation = locationSortKey(for: lhs)
             let rhsLocation = locationSortKey(for: rhs)
@@ -2235,17 +2288,21 @@ struct ReviewSheetView: View {
     private func compareVideos(_ lhs: VideoCleanupItem, _ rhs: VideoCleanupItem, using option: ReviewSortOption) -> Bool {
         switch option {
         case .dateNewest:
-            return lhs.creationTime > rhs.creationTime
+            let lhsDate = validCreationTime(lhs.creationTime) ?? -Double.greatestFiniteMagnitude
+            let rhsDate = validCreationTime(rhs.creationTime) ?? -Double.greatestFiniteMagnitude
+            return lhsDate == rhsDate ? lhs.id.localizedStandardCompare(rhs.id) == .orderedAscending : lhsDate > rhsDate
         case .dateOldest:
-            return lhs.creationTime < rhs.creationTime
+            let lhsDate = validCreationTime(lhs.creationTime) ?? Double.greatestFiniteMagnitude
+            let rhsDate = validCreationTime(rhs.creationTime) ?? Double.greatestFiniteMagnitude
+            return lhsDate == rhsDate ? lhs.id.localizedStandardCompare(rhs.id) == .orderedAscending : lhsDate < rhsDate
         case .sizeLargest:
-            return lhs.originalSizeMB > rhs.originalSizeMB
+            return lhs.originalSizeMB == rhs.originalSizeMB ? compareVideos(lhs, rhs, using: .dateNewest) : lhs.originalSizeMB > rhs.originalSizeMB
         case .sizeSmallest:
-            return lhs.originalSizeMB < rhs.originalSizeMB
+            return lhs.originalSizeMB == rhs.originalSizeMB ? compareVideos(lhs, rhs, using: .dateOldest) : lhs.originalSizeMB < rhs.originalSizeMB
         case .durationLongest:
-            return lhs.durationSeconds > rhs.durationSeconds
+            return lhs.durationSeconds == rhs.durationSeconds ? compareVideos(lhs, rhs, using: .dateNewest) : lhs.durationSeconds > rhs.durationSeconds
         case .durationShortest:
-            return lhs.durationSeconds < rhs.durationSeconds
+            return lhs.durationSeconds == rhs.durationSeconds ? compareVideos(lhs, rhs, using: .dateOldest) : lhs.durationSeconds < rhs.durationSeconds
         case .location:
             let lhsLocation = locationSortKey(for: lhs)
             let rhsLocation = locationSortKey(for: rhs)
@@ -2333,8 +2390,8 @@ struct ReviewSheetView: View {
         group.confidence * 1000 + Double(group.contacts.count * 45) + Double(contactCompletenessScore(group))
     }
 
-    private func newestPhotoDate(in group: CleanerPhotoGroup) -> TimeInterval { group.tiles.map(\.creationTime).max() ?? 0 }
-    private func oldestPhotoDate(in group: CleanerPhotoGroup) -> TimeInterval { group.tiles.map(\.creationTime).min() ?? 0 }
+    private func newestPhotoDate(in group: CleanerPhotoGroup) -> TimeInterval { group.tiles.compactMap { validCreationTime($0.creationTime) }.max() ?? -Double.greatestFiniteMagnitude }
+    private func oldestPhotoDate(in group: CleanerPhotoGroup) -> TimeInterval { group.tiles.compactMap { validCreationTime($0.creationTime) }.min() ?? Double.greatestFiniteMagnitude }
     private func selectedPhotoCount(_ group: CleanerPhotoGroup) -> Int { group.tiles.filter { selectedTileIDs.contains($0.id) }.count }
     private func favoritePhotoCount(_ group: CleanerPhotoGroup) -> Int { group.tiles.filter(\.isFavorite).count }
     private func locationScore(_ tiles: [PhotoTile]) -> Int { tiles.filter(\.hasLocation).count }
@@ -2379,8 +2436,8 @@ struct ReviewSheetView: View {
         default: tile.isLowerQuality ? 1 : 0
         }
     }
-    private func newestVideoDate(in group: VideoCleanupGroup) -> TimeInterval { group.videos.map(\.creationTime).max() ?? 0 }
-    private func oldestVideoDate(in group: VideoCleanupGroup) -> TimeInterval { group.videos.map(\.creationTime).min() ?? 0 }
+    private func newestVideoDate(in group: VideoCleanupGroup) -> TimeInterval { group.videos.compactMap { validCreationTime($0.creationTime) }.max() ?? -Double.greatestFiniteMagnitude }
+    private func oldestVideoDate(in group: VideoCleanupGroup) -> TimeInterval { group.videos.compactMap { validCreationTime($0.creationTime) }.min() ?? Double.greatestFiniteMagnitude }
     private func videoOriginalSize(_ group: VideoCleanupGroup) -> Int { group.videos.reduce(0) { $0 + $1.originalSizeMB } }
     private func videoSavings(_ group: VideoCleanupGroup) -> Int { group.videos.reduce(0) { $0 + $1.balancedSavingsMB } }
     private func maxVideoDuration(_ group: VideoCleanupGroup) -> Double { group.videos.map(\.durationSeconds).max() ?? 0 }
@@ -2399,6 +2456,10 @@ struct ReviewSheetView: View {
         }
         return video.locationSortKey
     }
+    private func validCreationTime(_ value: TimeInterval) -> TimeInterval? {
+        value > 0 ? value : nil
+    }
+
     private func primaryContactName(_ group: ContactCleanupGroup) -> String { group.contacts.first(where: \.isKeeper)?.displayName ?? group.contacts.first?.displayName ?? group.title }
     private func selectedContactCount(_ group: ContactCleanupGroup) -> Int { group.contacts.filter { selectedContactIDs.contains($0.id) }.count }
     private func contactCompletenessScore(_ group: ContactCleanupGroup) -> Int { group.contacts.map(\.qualityScore).max() ?? 0 }
