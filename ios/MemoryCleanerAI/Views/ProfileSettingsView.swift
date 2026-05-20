@@ -70,9 +70,9 @@ struct ProfileSettingsView: View {
             }
 
             HStack(spacing: 10) {
-                trustPill("No login", systemImage: "person.crop.circle.badge.xmark")
-                trustPill("On-device", systemImage: "iphone.gen3")
-                trustPill("Manual review", systemImage: "checklist.checked")
+                trustPill("No Login")
+                trustPill("On-Device")
+                trustPill("Manual Review")
             }
         }
         .padding(20)
@@ -404,14 +404,16 @@ struct ProfileSettingsView: View {
         """
     }
 
-    private func trustPill(_ title: String, systemImage: String) -> some View {
-        Label(title, systemImage: systemImage)
+    private func trustPill(_ title: String) -> some View {
+        Text(title)
             .font(.caption2.weight(.black))
             .lineLimit(1)
             .minimumScaleFactor(0.72)
             .foregroundStyle(AppPalette.ink)
+            .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
+            .padding(.horizontal, 8)
             .background(AppPalette.actionGradient, in: .capsule)
             .overlay { Capsule().stroke(AppPalette.primaryText.opacity(0.24), lineWidth: 1) }
             .shadow(color: AppPalette.acid.opacity(0.18), radius: 10, y: 6)
