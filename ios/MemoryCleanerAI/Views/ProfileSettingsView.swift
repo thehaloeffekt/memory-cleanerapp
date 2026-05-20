@@ -288,7 +288,7 @@ struct ProfileSettingsView: View {
                 .font(.system(.title3, weight: .black).width(.compressed))
                 .foregroundStyle(AppPalette.primaryText)
 
-            infoRow(title: "Contact", value: "Add your support email in App Store Connect before release.", systemImage: "envelope.fill")
+            infoRow(title: "Contact", value: "support@saltersoftwaresolutions.com", systemImage: "envelope.fill")
             infoRow(title: "Feedback", value: "Use App Store reviews or your support channel for feature requests and bug reports.", systemImage: "bubble.left.and.bubble.right.fill")
             infoRow(title: "Safety", value: "Memory Cleaner AI never deletes photos without a user-confirmed review action.", systemImage: "lock.shield.fill")
         }
