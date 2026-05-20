@@ -13,6 +13,7 @@ struct InsightsView: View {
                 storageOverviewHeroCard
                 mediaBreakdownSection
                 cleanupOpportunityCard
+                storageCoachCard
                 supportingInsightCards
             }
             .padding(.horizontal, horizontalPadding)
@@ -410,10 +411,85 @@ struct InsightsView: View {
         .accessibilityLabel("Review and clean")
     }
 
+    private var storageCoachCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 13) {
+                Image(systemName: storageCoachIconName)
+                    .font(.title3.weight(.black))
+                    .foregroundStyle(AppPalette.ink)
+                    .frame(width: 46, height: 46)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 16, style: .continuous))
+                    .shadow(color: AppPalette.acid.opacity(0.22), radius: 14, y: 8)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Storage Coach")
+                        .font(.system(.title3, weight: .black).width(.compressed))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Text(storageCoachMessage)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AppPalette.mutedText)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 0)
+            }
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 10)], spacing: 10) {
+                coachMetricPill(title: "Queue", value: viewModel.reviewClusters.count.compactCountFormatted)
+                coachMetricPill(title: "Waiting", value: viewModel.totalIssueCount.compactCountFormatted)
+                coachMetricPill(title: "Can Free", value: viewModel.totalReclaimableMB.storageFormatted)
+            }
+
+            Button {
+                withAnimation(.snappy(duration: 0.22)) {
+                    viewModel.selectTab(viewModel.hasCompletedScanResults ? .review : .clean)
+                }
+            } label: {
+                Label(viewModel.hasCompletedScanResults ? "Open Review Queue" : "Start First Scan", systemImage: viewModel.hasCompletedScanResults ? "square.stack.3d.up.fill" : "sparkles")
+                    .font(.caption.weight(.black))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .foregroundStyle(AppPalette.acid)
+                    .premiumGlassControl(cornerRadius: 22)
+            }
+            .buttonStyle(PremiumPressButtonStyle())
+        }
+        .padding(18)
+        .memoryCard(cornerRadius: 28)
+        .overlay {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .stroke(AppPalette.acid.opacity(0.26), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+    }
+
     private var supportingInsightCards: some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
             supportCard(title: "Last Scan", value: lastScanText, iconName: "clock.fill")
             supportCard(title: "Safe Review Only", value: "Nothing is deleted automatically.", iconName: "checkmark.shield.fill")
+        }
+    }
+
+    private func coachMetricPill(title: String, value: String) -> some View {
+        VStack(spacing: 5) {
+            Text(value)
+                .font(.system(.headline, weight: .black).width(.condensed))
+                .foregroundStyle(AppPalette.primaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.68)
+            Text(title)
+                .font(.caption2.weight(.black))
+                .foregroundStyle(AppPalette.mutedText)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 11)
+        .padding(.horizontal, 8)
+        .background(AppPalette.void.opacity(0.32), in: .rect(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(AppPalette.border.opacity(0.44), lineWidth: 1)
         }
     }
 
@@ -524,7 +600,41 @@ struct InsightsView: View {
     }
 
     private var mediaCleanupKinds: Set<ClusterKind> {
-        [.duplicates, .similar, .screenshots, .blurry, .videos]
+        [
+            .duplicates,
+            .similar,
+            .selfies,
+            .livePhotos,
+            .screenRecordings,
+            .bursts,
+            .screenshots,
+            .animated,
+            .rawPhotos,
+            .blurry,
+            .videos,
+            .proResVideos,
+            .allVideos,
+            .compressedVideos
+        ]
+    }
+
+    private var storageCoachMessage: String {
+        if viewModel.isScanning {
+            return "Scan is running. I’ll update the best storage move as soon as the queue refreshes."
+        }
+        guard viewModel.hasCompletedScanResults else {
+            return "Run one manual scan to unlock storage guidance, category counts, and safe review recommendations."
+        }
+        if viewModel.totalReclaimableMB <= 0 {
+            return "Your library looks organized. Scan again later after new photos or videos are added."
+        }
+        return "Start with the Review Queue. Focus on the largest categories first, then finish with screenshots and smaller photo groups."
+    }
+
+    private var storageCoachIconName: String {
+        if viewModel.isScanning { return "waveform.path.ecg" }
+        if !viewModel.hasCompletedScanResults { return "sparkles" }
+        return viewModel.totalReclaimableMB > 0 ? "target" : "checkmark.seal.fill"
     }
 
     private var cleanupOpportunityValue: String {

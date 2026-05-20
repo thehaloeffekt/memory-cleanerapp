@@ -84,7 +84,7 @@ struct ReviewQueueView: View {
                         .foregroundStyle(AppPalette.primaryText)
                         .minimumScaleFactor(0.82)
 
-                    Text(viewModel.hasCompletedScanResults ? "Swipe-free, deliberate cleanup. Every group shows what AI would remove and what it recommends keeping." : "No full scan runs at startup. Start from Clean when you want recommendations prepared.")
+                    Text(viewModel.hasCompletedScanResults ? "Swipe-free, deliberate cleanup. Every group is separated clearly so you can manually choose what to review." : "No full scan runs at startup. Start from Clean when you want recommendations prepared.")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(AppPalette.mutedText)
                         .lineSpacing(3)
@@ -271,9 +271,10 @@ struct ReviewQueueView: View {
                 .foregroundStyle(AppPalette.primaryText)
 
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 144), spacing: 10)], spacing: 10) {
-                ReviewSafetyInfoCard(icon: "eye.fill", title: "See Before You Clean", message: "All shows what will be removed and what it recommends keeping.")
+                ReviewSafetyInfoCard(icon: "eye.fill", title: "See Before You Clean", message: "Open a category, inspect details, then manually choose items.")
+                ReviewSafetyInfoCard(icon: "hand.tap.fill", title: "Manual Selection", message: "Large videos and media groups wait for your tap before cleanup.")
                 ReviewSafetyInfoCard(icon: "checkmark.shield.fill", title: "100% Safe", message: "Nothing is deleted automatically. You review and confirm everything.")
-                ReviewSafetyInfoCard(icon: "sparkles", title: "Smart Recommendations", message: "We surface the best categories first for maximum savings.")
+                ReviewSafetyInfoCard(icon: "sparkles", title: "Best First", message: "The highest-impact category is surfaced first, but you stay in control.")
                 ReviewSafetyInfoCard(icon: "arrow.clockwise.circle.fill", title: "Always Up to Date", message: "Scan anytime to refresh results as new photos and videos are added.")
                 ReviewSafetyInfoCard(icon: "lock.shield.fill", title: "Privacy First", message: "Your data stays on your device. We don’t see or store personal content.")
             }
@@ -318,6 +319,7 @@ private struct ReviewCategoryCard: View {
                     arrowButton
                 }
 
+                controlCueStrip
                 previewStrip
 
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: isFeatured ? 94 : 82), spacing: 8)], spacing: 8) {
@@ -400,6 +402,31 @@ private struct ReviewCategoryCard: View {
             .overlay { Circle().stroke(AppPalette.border.opacity(0.62), lineWidth: 1) }
             .shadow(color: AppPalette.acid.opacity(0.15), radius: 10, y: 5)
             .accessibilityHidden(true)
+    }
+
+    private var controlCueStrip: some View {
+        HStack(spacing: 8) {
+            cuePill(text: manualCueText, icon: "hand.tap.fill", isHighlighted: true)
+            cuePill(text: safetyCueText, icon: "shield.checkered", isHighlighted: false)
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func cuePill(text: String, icon: String, isHighlighted: Bool) -> some View {
+        Label(text, systemImage: icon)
+            .font(.system(size: 10, weight: .black, design: .rounded))
+            .lineLimit(1)
+            .minimumScaleFactor(0.74)
+            .foregroundStyle(isHighlighted ? AppPalette.ink : AppPalette.acid)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(isHighlighted ? AnyShapeStyle(AppPalette.actionGradient) : AnyShapeStyle(AppPalette.elevatedBase.opacity(0.72)), in: .capsule)
+            .overlay {
+                Capsule()
+                    .stroke(isHighlighted ? AppPalette.primaryText.opacity(0.18) : AppPalette.acid.opacity(0.26), lineWidth: 1)
+            }
+            .shadow(color: (isHighlighted ? AppPalette.acid : AppPalette.void).opacity(0.16), radius: 8, y: 4)
     }
 
     private var previewStrip: some View {
@@ -500,6 +527,30 @@ private struct ReviewCategoryCard: View {
 
     private var contactExtraCount: Int {
         max(0, contactPreviewItems.count - previewLimit)
+    }
+
+    private var manualCueText: String {
+        switch cluster.kind {
+        case .videos, .screenRecordings, .proResVideos, .allVideos:
+            return "Review each video"
+        case .contacts:
+            return "Review each group"
+        default:
+            return "Manual select"
+        }
+    }
+
+    private var safetyCueText: String {
+        switch cluster.kind {
+        case .videos, .screenRecordings, .proResVideos, .allVideos:
+            return "Compress optional"
+        case .compressedVideos:
+            return "Original check"
+        case .contacts:
+            return "No auto merge"
+        default:
+            return "No auto delete"
+        }
     }
 
     private var title: String {

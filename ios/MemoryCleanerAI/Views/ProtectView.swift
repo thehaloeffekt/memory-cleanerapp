@@ -20,6 +20,7 @@ struct ProtectView: View {
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
                 memoryRules
+                protectionSummaryCard
                 deletionSafetyCard
                 compressionSafetyCard
                 promiseCard
@@ -245,6 +246,77 @@ struct ProtectView: View {
                     .stroke(isProtected ? AppPalette.primaryText.opacity(0.18) : AppPalette.danger.opacity(0.42), lineWidth: 1)
             }
             .shadow(color: (isProtected ? AppPalette.acid : AppPalette.danger).opacity(0.22), radius: 9, y: 5)
+    }
+
+    private var protectionSummaryCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Protection Summary", systemImage: "shield.checkered")
+                .font(.headline.weight(.black))
+                .foregroundStyle(AppPalette.primaryText)
+
+            Text(protectionSummaryText)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(AppPalette.mutedText)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 108), spacing: 10)], spacing: 10) {
+                protectionMetricPill(title: "Protected", value: protectedCategoryCount.compactCountFormatted, isProtected: true)
+                protectionMetricPill(title: "Not Protected", value: unprotectedCategoryCount.compactCountFormatted, isProtected: false)
+                protectionMetricPill(title: "Mode", value: "Manual", isProtected: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+        .background(alignment: .topTrailing) {
+            Circle()
+                .fill(AppPalette.acid.opacity(0.14))
+                .frame(width: 126, height: 126)
+                .blur(radius: 30)
+                .offset(x: 50, y: -48)
+        }
+        .memoryCard(cornerRadius: 28)
+    }
+
+    private func protectionMetricPill(title: String, value: String, isProtected: Bool) -> some View {
+        VStack(spacing: 5) {
+            Text(value)
+                .font(.system(.headline, weight: .black).width(.condensed))
+                .foregroundStyle(isProtected ? AppPalette.acid : AppPalette.primaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+            Text(title)
+                .font(.caption2.weight(.black))
+                .foregroundStyle(AppPalette.mutedText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.76)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 11)
+        .padding(.horizontal, 8)
+        .background(AppPalette.elevatedBase.opacity(0.58), in: .rect(cornerRadius: 17, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                .stroke((isProtected ? AppPalette.acid : AppPalette.danger).opacity(0.28), lineWidth: 1)
+        }
+    }
+
+    private var protectedCategoryCount: Int {
+        memories.filter { viewModel.protectedMemoryIDs.contains($0.id) }.count
+    }
+
+    private var unprotectedCategoryCount: Int {
+        max(0, memories.count - protectedCategoryCount)
+    }
+
+    private var protectionSummaryText: String {
+        if protectedCategoryCount == memories.count {
+            return "All protected categories are active. These memories stay out of cleanup recommendations during scans."
+        }
+        if protectedCategoryCount == 0 {
+            return "No custom categories are protected right now. Turn on any category you want excluded from cleanup suggestions."
+        }
+        return "\(protectedCategoryCount.compactCountFormatted) categories are protected and \(unprotectedCategoryCount.compactCountFormatted) are still available for normal review suggestions."
     }
 
     private var deletionSafetyCard: some View {

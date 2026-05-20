@@ -14,6 +14,7 @@ struct DashboardView: View {
                 if viewModel.shouldShowScanResults {
                     quickStats
                     smartNextStepCard
+                    cleanupPlanCard
                     scanStatusCard
                     reviewProgressCard
                     storageTrendCard
@@ -230,6 +231,42 @@ struct DashboardView: View {
                 .offset(x: 48, y: -52)
         }
         .memoryCard(cornerRadius: 30)
+    }
+
+    @ViewBuilder
+    private var cleanupPlanCard: some View {
+        if viewModel.hasCompletedScanResults && !viewModel.isScanning {
+            VStack(alignment: .leading, spacing: 16) {
+                commandCenterHeader(
+                    icon: "list.bullet.clipboard.fill",
+                    title: "Cleanup Plan",
+                    subtitle: cleanupPlanSummary
+                )
+
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 10)], spacing: 10) {
+                    planStepPill(index: "1", title: "Review", detail: cleanupPlanPrimaryStep)
+                    planStepPill(index: "2", title: "Confirm", detail: "Approve each item manually")
+                    planStepPill(index: "3", title: "Free Space", detail: cleanupPlanFinalStep)
+                }
+
+                Button {
+                    openRecommendedReview()
+                } label: {
+                    dashboardSecondaryActionLabel(title: "Start Best Category", icon: "sparkles.rectangle.stack.fill")
+                }
+                .buttonStyle(PremiumPressButtonStyle())
+            }
+            .padding(18)
+            .background(alignment: .bottomTrailing) {
+                Circle()
+                    .fill(AppPalette.acid.opacity(0.14))
+                    .frame(width: 132, height: 132)
+                    .blur(radius: 32)
+                    .offset(x: 50, y: 54)
+            }
+            .memoryCard(cornerRadius: 30)
+            .transition(.opacity.combined(with: .scale(scale: 0.985)))
+        }
     }
 
     private var readyToScanCard: some View {
@@ -583,6 +620,59 @@ struct DashboardView: View {
         return "Recommendations are ready."
     }
 
+    private var cleanupPlanSummary: String {
+        guard let recommendedCluster else {
+            return "Your scan is ready. Work through categories at your pace — no automatic cleanup happens."
+        }
+        return "Best starting point: \(displayTitle(for: recommendedCluster.kind)). The plan keeps every cleanup decision manual and reversible when Photos supports Recently Deleted."
+    }
+
+    private var cleanupPlanPrimaryStep: String {
+        guard let recommendedCluster else { return "Pick any review category" }
+        return displayTitle(for: recommendedCluster.kind)
+    }
+
+    private var cleanupPlanFinalStep: String {
+        let reclaimable = viewModel.totalReclaimableMB
+        guard reclaimable > 0 else { return "Keep your library organized" }
+        return "Up to \(reclaimable.storageFormatted) available"
+    }
+
+    private func displayTitle(for kind: ClusterKind) -> String {
+        switch kind {
+        case .duplicates:
+            return "Exact Duplicates"
+        case .similar:
+            return "Similar Photos"
+        case .selfies:
+            return "Selfies"
+        case .livePhotos:
+            return "Live Photos"
+        case .screenRecordings:
+            return "Screen Recordings"
+        case .bursts:
+            return "Bursts"
+        case .screenshots:
+            return "Screenshots"
+        case .animated:
+            return "Animated"
+        case .rawPhotos:
+            return "RAW Photos"
+        case .blurry:
+            return "Blurry Photos"
+        case .videos:
+            return "Large Videos"
+        case .proResVideos:
+            return "ProRes Videos"
+        case .allVideos:
+            return "All Videos"
+        case .compressedVideos:
+            return "Compressed by App"
+        case .contacts:
+            return "Duplicate Contacts"
+        }
+    }
+
     private var lastScannedText: String {
         guard let lastScanDate = viewModel.lastScanDate else { return "Not yet scanned" }
         return lastScanDate.formatted(.relative(presentation: .named)) + " at " + lastScanDate.formatted(date: .omitted, time: .shortened)
@@ -748,6 +838,36 @@ struct DashboardView: View {
         .background(AppPalette.elevatedBase.opacity(0.58), in: .rect(cornerRadius: 16, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(AppPalette.border.opacity(0.48), lineWidth: 1)
+        }
+    }
+
+    private func planStepPill(index: String, title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(index)
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.ink)
+                .frame(width: 28, height: 28)
+                .background(AppPalette.actionGradient, in: .circle)
+                .shadow(color: AppPalette.acid.opacity(0.18), radius: 8, y: 4)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                Text(detail)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.78)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+        .padding(12)
+        .background(AppPalette.elevatedBase.opacity(0.58), in: .rect(cornerRadius: 18, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(AppPalette.border.opacity(0.48), lineWidth: 1)
         }
     }
