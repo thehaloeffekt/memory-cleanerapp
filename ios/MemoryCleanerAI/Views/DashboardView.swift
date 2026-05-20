@@ -15,6 +15,9 @@ struct DashboardView: View {
                 quickStats
                 smartNextStepCard
                 removeAdsCard
+                if !viewModel.isScanning {
+                    AdMobBannerPlacementView(store: store, placement: .clean)
+                }
                 scanStatusCard
                 reviewProgressCard
                 storageTrendCard

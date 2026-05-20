@@ -126,9 +126,9 @@ struct ContentView: View {
         case .clean:
             DashboardView(viewModel: viewModel, store: storeViewModel)
         case .review:
-            ReviewQueueView(viewModel: viewModel)
+            ReviewQueueView(viewModel: viewModel, store: storeViewModel)
         case .insights:
-            InsightsView(viewModel: viewModel)
+            InsightsView(viewModel: viewModel, store: storeViewModel)
         case .protect:
             ProtectView(viewModel: viewModel)
         case .profile:

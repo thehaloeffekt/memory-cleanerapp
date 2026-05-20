@@ -7,6 +7,7 @@ struct ProfileSettingsView: View {
     @State private var expandedSectionID: String? = "privacy"
     @State private var isShowingFAQ: Bool = false
     @State private var isShowingPaywall: Bool = false
+    @State private var adConsent = AdMobConsentService.shared
 
     var body: some View {
         ScrollView {
@@ -16,8 +17,10 @@ struct ProfileSettingsView: View {
                 appStoreReadinessCard
                 helpFAQSection
                 legalSection
+                privacyCenterSection
                 supportSection
                 dataControlsSection
+                AdMobBannerPlacementView(store: store, placement: .profile)
             }
             .padding(.horizontal, horizontalPadding)
             .padding(.top, 10)
@@ -248,6 +251,64 @@ struct ProfileSettingsView: View {
         .memoryCard(cornerRadius: 30)
     }
 
+    private var privacyCenterSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Privacy Center")
+                .font(.system(.title3, weight: .black).width(.compressed))
+                .foregroundStyle(AppPalette.primaryText)
+
+            Text("Manage ad privacy choices, legal documents, and California privacy options for the free ad-supported experience.")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(AppPalette.mutedText)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(spacing: 10) {
+                privacyActionRow(title: "Privacy Policy", value: "How Memory Cleaner AI handles data", systemImage: "hand.raised.fill", url: MonetizationConfig.privacyPolicyURL)
+                privacyActionRow(title: "Terms of Use", value: "Subscription and app usage terms", systemImage: "doc.text.fill", url: MonetizationConfig.termsOfUseURL)
+                privacyActionRow(title: "Do Not Sell or Share", value: "California privacy choices", systemImage: "person.crop.circle.badge.xmark", url: MonetizationConfig.doNotSellURL)
+
+                Button {
+                    Task {
+                        if let alert = await adConsent.presentPrivacyOptions() {
+                            store.alert = alert
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.headline.weight(.black))
+                            .foregroundStyle(AppPalette.ink)
+                            .frame(width: 40, height: 40)
+                            .background(AppPalette.actionGradient, in: .rect(cornerRadius: 15, style: .continuous))
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Manage Ad Choices")
+                                .font(.headline.weight(.black))
+                                .foregroundStyle(AppPalette.primaryText)
+                            Text(adConsent.isPrivacyOptionsRequired ? "Update consent preferences" : "Available where required by Google privacy messaging")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(AppPalette.mutedText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Spacer(minLength: 0)
+
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.black))
+                            .foregroundStyle(AppPalette.acid)
+                    }
+                    .padding(14)
+                    .premiumGlassControl(cornerRadius: 22)
+                }
+                .buttonStyle(PremiumPressButtonStyle())
+            }
+        }
+        .padding(18)
+        .memoryCard(cornerRadius: 30)
+        .task { await adConsent.prepareForAds() }
+    }
+
     private var supportSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Support")
@@ -413,6 +474,40 @@ struct ProfileSettingsView: View {
             .frame(maxWidth: .infinity)
             .frame(height: 48)
             .premiumGlassControl(cornerRadius: 24)
+    }
+
+    private func privacyActionRow(title: String, value: String, systemImage: String, url: URL?) -> some View {
+        Button {
+            guard let url else { return }
+            UIApplication.shared.open(url)
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: systemImage)
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.ink)
+                    .frame(width: 40, height: 40)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 15, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Text(value)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AppPalette.mutedText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 0)
+
+                Image(systemName: "arrow.up.right")
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+            }
+            .padding(14)
+            .premiumGlassControl(cornerRadius: 22)
+        }
+        .buttonStyle(PremiumPressButtonStyle())
     }
 
     private func infoRow(title: String, value: String, systemImage: String) -> some View {

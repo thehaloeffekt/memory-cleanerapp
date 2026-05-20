@@ -1,15 +1,27 @@
 import Foundation
 
-/// Central product and monetization identifiers for Memory Cleaner AI.
+/// Central product, ad, and privacy identifiers for Memory Cleaner AI monetization.
 nonisolated enum MonetizationConfig {
     static let revenueCatAPIKey = "appl_KvKMGieemFpgWBZCAmmBhjtKavP"
     static let entitlementIdentifier = "ad_free"
-    static let offeringIdentifier = "remove_ads"
+    static let offeringIdentifier = "default"
     static let monthlyProductIdentifier = "memory_cleaner_ai_remove_ads_monthly"
     static let lifetimeProductIdentifier = "memory_cleaner_ai_remove_ads_lifetime"
+
+    static let placeholderAdMobIOSAppIdentifier = "PLACEHOLDER_ADMOB_IOS_APP_ID"
+    static let placeholderBannerAdUnitIdentifier = "PLACEHOLDER_ADMOB_BANNER_ID"
+    static let placeholderNativeAdUnitIdentifier = "PLACEHOLDER_ADMOB_NATIVE_ID"
+
+    static let googleTestAdMobIOSAppIdentifier = "ca-app-pub-3940256099942544~1458002511"
+    static let googleTestBannerAdUnitIdentifier = "ca-app-pub-3940256099942544/2435281174"
+
+    static var activeBannerAdUnitIdentifier: String {
+        placeholderBannerAdUnitIdentifier.hasPrefix("PLACEHOLDER") ? googleTestBannerAdUnitIdentifier : placeholderBannerAdUnitIdentifier
+    }
 
     static let privacyPolicyURL = URL(string: "https://saltersoftwaresolutions.com/apps/memory-cleaner-ai/privacy")
     static let termsOfUseURL = URL(string: "https://saltersoftwaresolutions.com/apps/memory-cleaner-ai/terms")
     static let supportURL = URL(string: "https://saltersoftwaresolutions.com/apps/memory-cleaner-ai/support")
+    static let doNotSellURL = URL(string: "https://saltersoftwaresolutions.com/apps/memory-cleaner-ai/privacy#do-not-sell")
     static let subscriptionManagementURL = URL(string: "https://apps.apple.com/account/subscriptions")
 }

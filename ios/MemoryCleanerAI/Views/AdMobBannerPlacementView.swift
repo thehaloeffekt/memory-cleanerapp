@@ -1,0 +1,198 @@
+import GoogleMobileAds
+import SwiftUI
+import UIKit
+
+nonisolated enum AdMobPlacement: String, Sendable {
+    case clean
+    case review
+    case insights
+    case profile
+
+    var title: String {
+        switch self {
+        case .clean:
+            "Sponsored storage tip"
+        case .review:
+            "Sponsored"
+        case .insights:
+            "Sponsored insight"
+        case .profile:
+            "Sponsored"
+        }
+    }
+}
+
+struct AdMobBannerPlacementView: View {
+    let store: StoreViewModel
+    let placement: AdMobPlacement
+
+    @State private var adConsent = AdMobConsentService.shared
+    @State private var didLoadAd: Bool = false
+    @State private var didFailToLoadAd: Bool = false
+    @State private var isShowingPaywall: Bool = false
+
+    var body: some View {
+        Group {
+            if shouldShowAdContainer {
+                VStack(alignment: .leading, spacing: 10) {
+                    header
+                    bannerSlot
+                }
+                .padding(14)
+                .memoryCard(cornerRadius: 24)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(AppPalette.border.opacity(0.46), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            }
+        }
+        .task {
+            guard !store.isAdFreeUser else { return }
+            await adConsent.prepareForAds()
+        }
+        .fullScreenCover(isPresented: $isShowingPaywall) {
+            PaywallView(store: store)
+        }
+        .animation(.snappy(duration: 0.22), value: store.isAdFreeUser)
+        .animation(.snappy(duration: 0.22), value: didFailToLoadAd)
+    }
+
+    private var shouldShowAdContainer: Bool {
+        !store.isAdFreeUser && !didFailToLoadAd && adConsent.canRequestAds
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Text(placement.title)
+                .font(.caption2.weight(.black))
+                .textCase(.uppercase)
+                .kerning(0.8)
+                .foregroundStyle(AppPalette.mutedText)
+
+            Spacer(minLength: 0)
+
+            Button {
+                isShowingPaywall = true
+            } label: {
+                Text("Remove Ads")
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var bannerSlot: some View {
+        GeometryReader { geometry in
+            let width = min(max(geometry.size.width, 320), 520)
+            let adSize = largeAnchoredAdaptiveBanner(width: width)
+
+            HStack {
+                Spacer(minLength: 0)
+                AdMobBannerRepresentable(
+                    adSize: adSize,
+                    adUnitIdentifier: MonetizationConfig.activeBannerAdUnitIdentifier,
+                    onLoaded: { didLoadAd = true },
+                    onFailed: {
+                        didLoadAd = false
+                        didFailToLoadAd = true
+                    }
+                )
+                .frame(width: adSize.size.width, height: adSize.size.height)
+                .opacity(didLoadAd ? 1 : 0.01)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, minHeight: adSize.size.height)
+        }
+        .frame(height: 92)
+        .clipped()
+        .accessibilityLabel("Advertisement")
+    }
+}
+
+private struct AdMobBannerRepresentable: UIViewRepresentable {
+    typealias UIViewType = BannerView
+
+    let adSize: AdSize
+    let adUnitIdentifier: String
+    let onLoaded: () -> Void
+    let onFailed: () -> Void
+
+    func makeUIView(context: Context) -> BannerView {
+        let banner = BannerView(adSize: adSize)
+        banner.adUnitID = adUnitIdentifier
+        banner.rootViewController = UIApplication.shared.topMostViewController
+        banner.delegate = context.coordinator
+        banner.load(AdMobBannerRepresentable.nonPersonalizedRequest())
+        return banner
+    }
+
+    func updateUIView(_ uiView: BannerView, context: Context) {
+        uiView.rootViewController = UIApplication.shared.topMostViewController
+        if uiView.adSize.size != adSize.size {
+            uiView.adSize = adSize
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onLoaded: onLoaded, onFailed: onFailed)
+    }
+
+    static func nonPersonalizedRequest() -> Request {
+        let request = Request()
+        let extras = Extras()
+        extras.additionalParameters = ["npa": "1"]
+        request.register(extras)
+        return request
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, BannerViewDelegate {
+        let onLoaded: () -> Void
+        let onFailed: () -> Void
+
+        init(onLoaded: @escaping () -> Void, onFailed: @escaping () -> Void) {
+            self.onLoaded = onLoaded
+            self.onFailed = onFailed
+        }
+
+        func bannerViewDidReceiveAd(_ bannerView: BannerView) {
+            onLoaded()
+        }
+
+        func bannerView(_ bannerView: BannerView, didFailToReceiveAdWithError error: Error) {
+            #if DEBUG
+            print("AdMob banner failed: \(error.localizedDescription)")
+            #endif
+            onFailed()
+        }
+    }
+}
+
+private extension UIApplication {
+    var topMostViewController: UIViewController? {
+        connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first { $0.isKeyWindow }?
+            .rootViewController?
+            .topMostPresentedViewController
+    }
+}
+
+private extension UIViewController {
+    var topMostPresentedViewController: UIViewController {
+        if let presentedViewController {
+            return presentedViewController.topMostPresentedViewController
+        }
+        if let navigationController = self as? UINavigationController, let visibleViewController = navigationController.visibleViewController {
+            return visibleViewController.topMostPresentedViewController
+        }
+        if let tabBarController = self as? UITabBarController, let selectedViewController = tabBarController.selectedViewController {
+            return selectedViewController.topMostPresentedViewController
+        }
+        return self
+    }
+}

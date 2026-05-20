@@ -2,6 +2,7 @@ import SwiftUI
 
 struct InsightsView: View {
     let viewModel: CleanerViewModel
+    let store: StoreViewModel
     @State private var deviceStorage: DeviceStorageSnapshot = .unavailable
 
     var body: some View {
@@ -11,6 +12,7 @@ struct InsightsView: View {
                 storageOverviewHeroCard
                 mediaBreakdownSection
                 cleanupOpportunityCard
+                AdMobBannerPlacementView(store: store, placement: .insights)
                 supportingInsightCards
             }
             .padding(.horizontal, horizontalPadding)
