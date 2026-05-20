@@ -2,8 +2,6 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var viewModel = CleanerViewModel()
-    @State private var storeViewModel = StoreViewModel()
-    @State private var adGate = AdMobLoadGateService.shared
     @State private var didStartLaunchFlow: Bool = false
     @State private var startupState: StartupFlowState = .splash
     @AppStorage("memoryCleanerAI.didCompletePermissionOnboarding") private var didCompletePermissionOnboarding: Bool = false
@@ -33,17 +31,10 @@ struct ContentView: View {
         .task {
             guard !didStartLaunchFlow else { return }
             didStartLaunchFlow = true
-            updateAdGateState()
             await runStartupFlow()
-        }
-        .task(id: adGateStateToken) {
-            updateAdGateState()
         }
         .sensoryFeedback(.success, trigger: viewModel.pulseSeed)
         .sensoryFeedback(.selection, trigger: viewModel.selectedTab)
-        .alert(item: storeAlertBinding) { alert in
-            Alert(title: Text(alert.title), message: Text(alert.message), dismissButton: .default(Text("OK")))
-        }
     }
 
     private var mainAppContent: some View {
@@ -81,35 +72,6 @@ struct ContentView: View {
         viewModel.reviewClusters.first { $0.id == cluster.id } ?? cluster
     }
 
-    private var storeAlertBinding: Binding<StoreAlert?> {
-        Binding(
-            get: { storeViewModel.alert },
-            set: { storeViewModel.alert = $0 }
-        )
-    }
-
-    private var adGateStateToken: String {
-        [
-            startupState == .app ? "app" : "pre-app",
-            viewModel.selectedTab.rawValue,
-            viewModel.phase.rawValue,
-            viewModel.reviewPath.isEmpty ? "no-review" : "review-open",
-            storeViewModel.hasLoadedCustomerInfo ? "store-loaded" : "store-loading",
-            storeViewModel.isAdFreeUser ? "ad-free" : "free"
-        ].joined(separator: "|")
-    }
-
-    private func updateAdGateState() {
-        adGate.update(
-            appIsReady: startupState == .app,
-            dashboardVisible: startupState == .app && viewModel.selectedTab == .clean,
-            initialScanComplete: !viewModel.isScanning,
-            revenueCatLoaded: storeViewModel.hasLoadedCustomerInfo,
-            isAdFreeUser: storeViewModel.isAdFreeUser,
-            isSensitiveFlowActive: !viewModel.reviewPath.isEmpty
-        )
-    }
-
     private func runStartupFlow() async {
         await viewModel.prepareForLaunch()
         try? await Task.sleep(for: .seconds(2.35))
@@ -125,7 +87,6 @@ struct ContentView: View {
             }
             Task {
                 await viewModel.startStartupScanIfPossible()
-                updateAdGateState()
             }
         }
     }
@@ -137,9 +98,7 @@ struct ContentView: View {
             withAnimation(.smooth(duration: 0.38)) {
                 startupState = .app
             }
-            updateAdGateState()
             await viewModel.startStartupScanIfPossible()
-            updateAdGateState()
         }
     }
 
@@ -148,10 +107,8 @@ struct ContentView: View {
         withAnimation(.smooth(duration: 0.38)) {
             startupState = .app
         }
-        updateAdGateState()
         Task {
             await viewModel.startStartupScanIfPossible()
-            updateAdGateState()
         }
     }
 
@@ -159,15 +116,15 @@ struct ContentView: View {
     private var selectedScreen: some View {
         switch viewModel.selectedTab {
         case .clean:
-            DashboardView(viewModel: viewModel, store: storeViewModel)
+            DashboardView(viewModel: viewModel)
         case .review:
-            ReviewQueueView(viewModel: viewModel, store: storeViewModel)
+            ReviewQueueView(viewModel: viewModel)
         case .insights:
-            InsightsView(viewModel: viewModel, store: storeViewModel)
+            InsightsView(viewModel: viewModel)
         case .protect:
             ProtectView(viewModel: viewModel)
         case .profile:
-            ProfileSettingsView(viewModel: viewModel, store: storeViewModel)
+            ProfileSettingsView(viewModel: viewModel)
         }
     }
 }

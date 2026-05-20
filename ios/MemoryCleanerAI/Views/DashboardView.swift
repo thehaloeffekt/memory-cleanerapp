@@ -3,8 +3,6 @@ import UIKit
 
 struct DashboardView: View {
     let viewModel: CleanerViewModel
-    let store: StoreViewModel
-    @State private var isShowingPaywall: Bool = false
 
     var body: some View {
         ScrollView {
@@ -14,10 +12,6 @@ struct DashboardView: View {
                 cacheStatusCard
                 quickStats
                 smartNextStepCard
-                removeAdsCard
-                if !viewModel.isScanning {
-                    AdMobBannerPlacementView(store: store, placement: .clean)
-                }
                 scanStatusCard
                 reviewProgressCard
                 storageTrendCard
@@ -30,46 +24,6 @@ struct DashboardView: View {
         }
         .scrollIndicators(.hidden)
         .animation(.snappy(duration: 0.28), value: viewModel.phase)
-        .fullScreenCover(isPresented: $isShowingPaywall) {
-            PaywallView(store: store)
-        }
-    }
-
-    @ViewBuilder
-    private var removeAdsCard: some View {
-        if !store.isAdFreeUser {
-            Button {
-                isShowingPaywall = true
-            } label: {
-                HStack(alignment: .center, spacing: 14) {
-                    Image(systemName: "nosign")
-                        .font(.title3.weight(.black))
-                        .foregroundStyle(AppPalette.ink)
-                        .frame(width: 48, height: 48)
-                        .background(AppPalette.actionGradient, in: .rect(cornerRadius: 17, style: .continuous))
-                        .shadow(color: AppPalette.acid.opacity(0.22), radius: 14, y: 8)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Remove Ads")
-                            .font(.headline.weight(.black))
-                            .foregroundStyle(AppPalette.primaryText)
-                        Text("Go ad-free with monthly or lifetime access. Core cleanup stays free.")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(AppPalette.mutedText)
-                            .lineSpacing(2)
-                    }
-
-                    Spacer(minLength: 0)
-
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.black))
-                        .foregroundStyle(AppPalette.acid)
-                }
-                .padding(16)
-                .memoryCard(cornerRadius: 26)
-            }
-            .buttonStyle(PremiumPressButtonStyle())
-        }
     }
 
     private var heroCard: some View {

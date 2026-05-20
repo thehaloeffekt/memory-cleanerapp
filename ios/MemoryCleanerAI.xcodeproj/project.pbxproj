@@ -6,12 +6,6 @@
 	objectVersion = 77;
 	objects = {
 
-/* Begin PBXBuildFile section */
-		XX24AE8F620C1DB43CB899XX /* GoogleMobileAds in Frameworks */ = {isa = PBXBuildFile; productRef = XX8F494C59FCF7797D1C3CXX /* GoogleMobileAds */; };
-		XX298127CFBB2CF3FA631BXX /* RevenueCat in Frameworks */ = {isa = PBXBuildFile; productRef = XXDCC169DE7B2F3C1C8B10XX /* RevenueCat */; };
-		XXB8BD76B064A2A20D312BXX /* GoogleUserMessagingPlatform in Frameworks */ = {isa = PBXBuildFile; productRef = XX60438CA7FCB39858045CXX /* GoogleUserMessagingPlatform */; };
-/* End PBXBuildFile section */
-
 /* Begin PBXContainerItemProxy section */
 		105FC58A2E9EAD3200EA8BCF /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -40,9 +34,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				XX298127CFBB2CF3FA631BXX /* RevenueCat in Frameworks */,
-				XX24AE8F620C1DB43CB899XX /* GoogleMobileAds in Frameworks */,
-				XXB8BD76B064A2A20D312BXX /* GoogleUserMessagingPlatform in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -121,9 +112,6 @@
 			);
 			name = MemoryCleanerAI;
 			packageProductDependencies = (
-				XXDCC169DE7B2F3C1C8B10XX /* RevenueCat */,
-				XX8F494C59FCF7797D1C3CXX /* GoogleMobileAds */,
-				XX60438CA7FCB39858045CXX /* GoogleUserMessagingPlatform */,
 			);
 			productName = MemoryCleanerAI;
 			productReference = 105FC57A2E9EAD3100EA8BCF /* MemoryCleanerAI.app */;
@@ -218,9 +206,6 @@
 				105FC5922E9EAD3200EA8BCF /* MemoryCleanerAIUITests */,
 			);
 			packageReferences = (
-				XX4AC81916604C4344ADC0XX /* XCRemoteSwiftPackageReference "purchases-ios-spm" */,
-				XX1FE789C155F1E4C28057XX /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */,
-				XX91453BFF7DA3D6B997E5XX /* XCRemoteSwiftPackageReference "swift-package-manager-google-user-messaging-platform" */,
 			);
 		};
 /* End PBXProject section */
@@ -419,7 +404,6 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Memory Cleaner AI";
-				INFOPLIST_KEY_GADApplicationIdentifier = "ca-app-pub-3940256099942544~1458002511";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSContactsUsageDescription = "Memory Cleaner AI scans your contacts on device to find duplicate, incomplete, and empty contact cards for review before cleanup.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Memory Cleaner AI scans your photo library on device to find duplicates, similar shots, screenshots, and large videos for review before cleanup.";
@@ -462,7 +446,6 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Memory Cleaner AI";
-				INFOPLIST_KEY_GADApplicationIdentifier = "ca-app-pub-3940256099942544~1458002511";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSContactsUsageDescription = "Memory Cleaner AI scans your contacts on device to find duplicate, incomplete, and empty contact cards for review before cleanup.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Memory Cleaner AI scans your photo library on device to find duplicates, similar shots, screenshots, and large videos for review before cleanup.";
@@ -619,50 +602,6 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		XX1FE789C155F1E4C28057XX /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/googleads/swift-package-manager-google-mobile-ads.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 13.0.0;
-			};
-		};
-		XX4AC81916604C4344ADC0XX /* XCRemoteSwiftPackageReference "purchases-ios-spm" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/RevenueCat/purchases-ios-spm.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 5.0.0;
-			};
-		};
-		XX91453BFF7DA3D6B997E5XX /* XCRemoteSwiftPackageReference "swift-package-manager-google-user-messaging-platform" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/googleads/swift-package-manager-google-user-messaging-platform.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 3.1.0;
-			};
-		};
-/* End XCRemoteSwiftPackageReference section */
-
-/* Begin XCSwiftPackageProductDependency section */
-		XX60438CA7FCB39858045CXX /* GoogleUserMessagingPlatform */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = XX91453BFF7DA3D6B997E5XX /* XCRemoteSwiftPackageReference "swift-package-manager-google-user-messaging-platform" */;
-			productName = GoogleUserMessagingPlatform;
-		};
-		XX8F494C59FCF7797D1C3CXX /* GoogleMobileAds */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = XX1FE789C155F1E4C28057XX /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */;
-			productName = GoogleMobileAds;
-		};
-		XXDCC169DE7B2F3C1C8B10XX /* RevenueCat */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = XX4AC81916604C4344ADC0XX /* XCRemoteSwiftPackageReference "purchases-ios-spm" */;
-			productName = RevenueCat;
-		};
-/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 105FC5722E9EAD3100EA8BCF /* Project object */;
 }

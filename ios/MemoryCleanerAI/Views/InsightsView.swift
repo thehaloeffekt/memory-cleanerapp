@@ -2,7 +2,6 @@ import SwiftUI
 
 struct InsightsView: View {
     let viewModel: CleanerViewModel
-    let store: StoreViewModel
     @State private var deviceStorage: DeviceStorageSnapshot = .unavailable
     @State private var isRefreshingStorageInsights: Bool = true
     @State private var didRequestStorageRefresh: Bool = false

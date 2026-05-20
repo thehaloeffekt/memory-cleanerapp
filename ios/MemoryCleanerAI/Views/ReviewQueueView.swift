@@ -4,7 +4,6 @@ import UIKit
 
 struct ReviewQueueView: View {
     let viewModel: CleanerViewModel
-    let store: StoreViewModel
 
     var body: some View {
         ScrollView {

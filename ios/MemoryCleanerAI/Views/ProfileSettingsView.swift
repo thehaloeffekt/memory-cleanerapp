@@ -2,18 +2,14 @@ import SwiftUI
 
 struct ProfileSettingsView: View {
     let viewModel: CleanerViewModel
-    let store: StoreViewModel
 
     @State private var expandedSectionID: String? = "privacy"
     @State private var isShowingFAQ: Bool = false
-    @State private var isShowingPaywall: Bool = false
-    @State private var adConsent = AdMobConsentService.shared
 
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 18) {
                 profileHero
-                adFreeStatusSection
                 appStoreReadinessCard
                 helpFAQSection
                 legalSection
@@ -32,74 +28,6 @@ struct ProfileSettingsView: View {
         .fullScreenCover(isPresented: $isShowingFAQ) {
             FAQView()
         }
-        .fullScreenCover(isPresented: $isShowingPaywall) {
-            PaywallView(store: store)
-        }
-    }
-
-    private var adFreeStatusSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top, spacing: 13) {
-                Image(systemName: store.isAdFreeUser ? "checkmark.seal.fill" : "nosign")
-                    .font(.title2.weight(.black))
-                    .foregroundStyle(AppPalette.ink)
-                    .frame(width: 52, height: 52)
-                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 18, style: .continuous))
-                    .shadow(color: AppPalette.acid.opacity(0.22), radius: 14, y: 8)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(store.isAdFreeUser ? "Ad-Free Active" : "Go Ad-Free")
-                        .font(.system(.title3, weight: .black).width(.compressed))
-                        .foregroundStyle(AppPalette.primaryText)
-                    Text(store.accessLevel.statusMessage)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(AppPalette.mutedText)
-                        .lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 0)
-            }
-
-            VStack(spacing: 10) {
-                statusRow(title: "Status", value: store.accessLevel.title, systemImage: store.isAdFreeUser ? "crown.fill" : "rectangle.on.rectangle.slash.fill")
-
-                if !store.isAdFreeUser {
-                    Button {
-                        isShowingPaywall = true
-                    } label: {
-                        primaryMonetizationButton(title: "Go Ad-Free", icon: "sparkles")
-                    }
-                    .buttonStyle(PremiumPressButtonStyle())
-                }
-
-                Button {
-                    Task { await store.restorePurchases() }
-                } label: {
-                    secondaryMonetizationButton(title: store.isRestoring ? "Restoring…" : "Restore Purchases", icon: "arrow.clockwise.circle.fill")
-                }
-                .buttonStyle(PremiumPressButtonStyle())
-                .disabled(store.isRestoring)
-
-                if store.accessLevel == .monthly {
-                    Button {
-                        store.manageSubscription()
-                    } label: {
-                        secondaryMonetizationButton(title: "Manage Subscription", icon: "gearshape.fill")
-                    }
-                    .buttonStyle(PremiumPressButtonStyle())
-                }
-            }
-        }
-        .padding(18)
-        .background(alignment: .topTrailing) {
-            Circle()
-                .fill(AppPalette.acid.opacity(store.isAdFreeUser ? 0.20 : 0.13))
-                .frame(width: 150, height: 150)
-                .blur(radius: 34)
-                .offset(x: 54, y: -58)
-        }
-        .memoryCard(cornerRadius: 30)
     }
 
     private var profileHero: some View {
@@ -256,51 +184,16 @@ struct ProfileSettingsView: View {
                 .font(.system(.title3, weight: .black).width(.compressed))
                 .foregroundStyle(AppPalette.primaryText)
 
-            Text("Manage ad privacy choices, legal documents, and California privacy options for the free ad-supported experience.")
+            Text("Manage legal documents, support links, and privacy information for the app.")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(AppPalette.mutedText)
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
 
             VStack(spacing: 10) {
-                privacyActionRow(title: "Privacy Policy", value: "How Memory Cleaner AI handles data", systemImage: "hand.raised.fill", url: MonetizationConfig.privacyPolicyURL)
-                privacyActionRow(title: "Terms of Use", value: "Subscription and app usage terms", systemImage: "doc.text.fill", url: MonetizationConfig.termsOfUseURL)
-                privacyActionRow(title: "Do Not Sell or Share", value: "California privacy choices", systemImage: "person.crop.circle.badge.xmark", url: MonetizationConfig.doNotSellURL)
-
-                Button {
-                    Task {
-                        if let alert = await adConsent.presentPrivacyOptions() {
-                            store.alert = alert
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.headline.weight(.black))
-                            .foregroundStyle(AppPalette.ink)
-                            .frame(width: 40, height: 40)
-                            .background(AppPalette.actionGradient, in: .rect(cornerRadius: 15, style: .continuous))
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Manage Ad Choices")
-                                .font(.headline.weight(.black))
-                                .foregroundStyle(AppPalette.primaryText)
-                            Text(adConsent.isPrivacyOptionsRequired ? "Update consent preferences" : "Available where required by Google privacy messaging")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(AppPalette.mutedText)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        Spacer(minLength: 0)
-
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.black))
-                            .foregroundStyle(AppPalette.acid)
-                    }
-                    .padding(14)
-                    .premiumGlassControl(cornerRadius: 22)
-                }
-                .buttonStyle(PremiumPressButtonStyle())
+                privacyActionRow(title: "Privacy Policy", value: "How Memory Cleaner AI handles data", systemImage: "hand.raised.fill", url: privacyPolicyURL)
+                privacyActionRow(title: "Terms of Use", value: "App usage terms and safety notes", systemImage: "doc.text.fill", url: termsOfUseURL)
+                privacyActionRow(title: "Support", value: "Get help with Memory Cleaner AI", systemImage: "lifepreserver.fill", url: supportURL)
             }
         }
         .padding(18)
@@ -390,6 +283,18 @@ struct ProfileSettingsView: View {
         return "\(version) (\(build))"
     }
 
+    private var privacyPolicyURL: URL? {
+        URL(string: "https://saltersoftwaresolutions.com/apps/memory-cleaner-ai/privacy")
+    }
+
+    private var termsOfUseURL: URL? {
+        URL(string: "https://saltersoftwaresolutions.com/apps/memory-cleaner-ai/terms")
+    }
+
+    private var supportURL: URL? {
+        URL(string: "https://saltersoftwaresolutions.com/apps/memory-cleaner-ai/support")
+    }
+
     private var privacyPolicyText: String {
         """
         Memory Cleaner AI is designed to work without an account. The app may request access to your photo library only so it can estimate storage usage, group likely cleanup opportunities, and present review queues.
@@ -406,7 +311,7 @@ struct ProfileSettingsView: View {
 
         You are responsible for maintaining backups of important photos and videos. Memory Cleaner AI is not liable for user-confirmed deletion decisions, storage estimates, or unavailable system permissions.
 
-        These terms may be updated as the product evolves, including future subscription features, cloud services, or advanced AI cleanup tools.
+        These terms may be updated as the product evolves, including future cloud services or advanced AI cleanup tools.
         """
     }
 
@@ -429,49 +334,6 @@ struct ProfileSettingsView: View {
             .background(AppPalette.actionGradient, in: .capsule)
             .overlay { Capsule().stroke(AppPalette.primaryText.opacity(0.24), lineWidth: 1) }
             .shadow(color: AppPalette.acid.opacity(0.18), radius: 10, y: 6)
-    }
-
-    private func statusRow(title: String, value: String, systemImage: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.subheadline.weight(.black))
-                .foregroundStyle(AppPalette.acid)
-                .frame(width: 34, height: 34)
-                .background(AppPalette.acid.opacity(0.10), in: .rect(cornerRadius: 12, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.caption2.weight(.black))
-                    .textCase(.uppercase)
-                    .foregroundStyle(AppPalette.mutedText)
-                Text(value)
-                    .font(.subheadline.weight(.black))
-                    .foregroundStyle(AppPalette.primaryText)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(13)
-        .premiumGlassControl(cornerRadius: 20)
-    }
-
-    private func primaryMonetizationButton(title: String, icon: String) -> some View {
-        Label(title, systemImage: icon)
-            .font(.headline.weight(.black))
-            .foregroundStyle(AppPalette.ink)
-            .frame(maxWidth: .infinity)
-            .frame(height: 54)
-            .background(AppPalette.actionGradient, in: .rect(cornerRadius: 27, style: .continuous))
-            .shadow(color: AppPalette.acid.opacity(0.26), radius: 16, y: 9)
-    }
-
-    private func secondaryMonetizationButton(title: String, icon: String) -> some View {
-        Label(title, systemImage: icon)
-            .font(.subheadline.weight(.black))
-            .foregroundStyle(AppPalette.acid)
-            .frame(maxWidth: .infinity)
-            .frame(height: 48)
-            .premiumGlassControl(cornerRadius: 24)
     }
 
     private func privacyActionRow(title: String, value: String, systemImage: String, url: URL?) -> some View {
