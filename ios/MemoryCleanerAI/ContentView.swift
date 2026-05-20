@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var viewModel = CleanerViewModel()
+    @State private var purchaseManager = StoreKitPurchaseManager()
     @State private var didStartLaunchFlow: Bool = false
     @State private var startupState: StartupFlowState = .splash
     @AppStorage("memoryCleanerAI.didCompletePermissionOnboarding") private var didCompletePermissionOnboarding: Bool = false
@@ -118,7 +119,7 @@ struct ContentView: View {
         case .protect:
             ProtectView(viewModel: viewModel)
         case .profile:
-            ProfileSettingsView(viewModel: viewModel)
+            ProfileSettingsView(viewModel: viewModel, purchaseManager: purchaseManager)
         }
     }
 }
