@@ -33,7 +33,7 @@ struct PaywallView: View {
                         .foregroundStyle(AppPalette.acid)
                 }
             }
-            .task { await store.refresh() }
+            .task { await store.refreshIfNeeded() }
             .onChange(of: store.isAdFreeUser) { _, isPremium in
                 if isPremium { dismiss() }
             }
@@ -86,19 +86,25 @@ struct PaywallView: View {
 
     private var pricingSection: some View {
         VStack(spacing: 12) {
-            planCard(
-                plan: .monthly,
-                package: store.monthlyPackage,
-                fallbackPrice: "$1.99/month",
-                subtitle: "Remove ads while active"
-            )
-            planCard(
-                plan: .lifetime,
-                package: store.lifetimePackage,
-                fallbackPrice: "$14.99 one-time",
-                subtitle: "Remove ads forever"
-            )
+            if store.isLoading && store.monthlyPackage == nil && store.lifetimePackage == nil {
+                PricingLoadingCard(title: "Loading monthly plan")
+                PricingLoadingCard(title: "Loading lifetime plan")
+            } else {
+                planCard(
+                    plan: .monthly,
+                    package: store.monthlyPackage,
+                    fallbackPrice: "$1.99/month",
+                    subtitle: "Remove ads while active"
+                )
+                planCard(
+                    plan: .lifetime,
+                    package: store.lifetimePackage,
+                    fallbackPrice: "$14.99 one-time",
+                    subtitle: "Remove ads forever"
+                )
+            }
         }
+        .animation(.snappy(duration: 0.20), value: store.isLoading)
     }
 
     private func planCard(plan: AdFreePlan, package: Package?, fallbackPrice: String, subtitle: String) -> some View {
@@ -248,6 +254,47 @@ struct PaywallView: View {
             return
         }
         await store.purchase(selectedPackage)
+    }
+}
+
+private struct PricingLoadingCard: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Circle()
+                .fill(AppPalette.acid.opacity(0.16))
+                .frame(width: 24, height: 24)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title)
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.acid)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(AppPalette.mutedIcon.opacity(0.32))
+                    .frame(height: 14)
+                    .frame(maxWidth: 210)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(AppPalette.divider.opacity(0.42))
+                    .frame(height: 10)
+                    .frame(maxWidth: 150)
+            }
+
+            Spacer(minLength: 10)
+
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(AppPalette.acid.opacity(0.14))
+                .frame(width: 86, height: 22)
+        }
+        .padding(16)
+        .background(AppPalette.elevatedBase.opacity(0.56), in: .rect(cornerRadius: 24, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(AppPalette.border.opacity(0.54), lineWidth: 1)
+        }
+        .loadingShimmer()
+        .accessibilityLabel(title)
+        .accessibilityValue("Loading")
     }
 }
 

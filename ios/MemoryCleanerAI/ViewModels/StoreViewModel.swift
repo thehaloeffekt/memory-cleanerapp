@@ -12,6 +12,8 @@ final class StoreViewModel {
     var isRestoring: Bool = false
     var accessLevel: AdFreeAccessLevel = .free
     var alert: StoreAlert?
+    private var didLoadOfferings: Bool = false
+    private var lastRefreshDate: Date?
 
     var isAdFreeUser: Bool {
         accessLevel.isPremium
@@ -35,20 +37,36 @@ final class StoreViewModel {
     }
 
     func refresh() async {
+        guard !isLoading else { return }
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            isLoading = false
+            lastRefreshDate = Date()
+        }
         await refreshCustomerInfo()
-        await fetchOfferings()
+        await fetchOfferings(shouldAlertOnFailure: false)
     }
 
-    func fetchOfferings() async {
+    func refreshIfNeeded() async {
+        if didLoadOfferings, let lastRefreshDate, Date().timeIntervalSince(lastRefreshDate) < 300 {
+            await refreshCustomerInfo()
+            return
+        }
+        await refresh()
+    }
+
+    func fetchOfferings(shouldAlertOnFailure: Bool = true) async {
+        guard !didLoadOfferings || offerings == nil else { return }
         do {
             offerings = try await Purchases.shared.offerings()
+            didLoadOfferings = true
         } catch {
-            alert = StoreAlert(
-                title: "Store Unavailable",
-                message: "Ad-free options could not be loaded right now. Please try again later."
-            )
+            if shouldAlertOnFailure {
+                alert = StoreAlert(
+                    title: "Store Unavailable",
+                    message: "Ad-free options could not be loaded right now. Please try again later."
+                )
+            }
         }
     }
 

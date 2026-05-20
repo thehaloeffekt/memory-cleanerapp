@@ -53,7 +53,6 @@ struct ContentView: View {
 
                     selectedScreen
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .id(viewModel.selectedTab)
                         .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .center)))
 
                     BottomTabBarView(viewModel: viewModel)

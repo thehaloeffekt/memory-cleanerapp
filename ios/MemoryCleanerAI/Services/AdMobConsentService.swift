@@ -12,12 +12,17 @@ final class AdMobConsentService {
     private(set) var canRequestAds: Bool = false
     private(set) var isPrivacyOptionsRequired: Bool = false
     private(set) var isPreparingConsent: Bool = false
+    private(set) var didPrepareConsent: Bool = false
     private(set) var didStartMobileAds: Bool = false
 
     private init() {}
 
     func prepareForAds() async {
         guard !isPreparingConsent else { return }
+        if didPrepareConsent {
+            await startMobileAdsIfAllowed()
+            return
+        }
         isPreparingConsent = true
         defer { isPreparingConsent = false }
 
@@ -34,6 +39,7 @@ final class AdMobConsentService {
         }
 
         updateConsentState()
+        didPrepareConsent = true
         await startMobileAdsIfAllowed()
     }
 

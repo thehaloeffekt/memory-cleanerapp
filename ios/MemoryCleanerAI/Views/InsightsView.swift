@@ -4,6 +4,8 @@ struct InsightsView: View {
     let viewModel: CleanerViewModel
     let store: StoreViewModel
     @State private var deviceStorage: DeviceStorageSnapshot = .unavailable
+    @State private var isRefreshingStorageInsights: Bool = true
+    @State private var didRequestStorageRefresh: Bool = false
 
     var body: some View {
         ScrollView {
@@ -21,8 +23,9 @@ struct InsightsView: View {
         }
         .scrollIndicators(.hidden)
         .animation(.snappy(duration: 0.28), value: viewModel.phase)
+        .animation(.snappy(duration: 0.22), value: isRefreshingStorageInsights)
         .task {
-            deviceStorage = DeviceStorageSnapshot.current()
+            await refreshDeviceStorageIfNeeded()
         }
     }
 
@@ -62,7 +65,7 @@ struct InsightsView: View {
                         .kerning(1.7)
                         .textCase(.uppercase)
                         .foregroundStyle(AppPalette.acid)
-                    Text("Current storage status for your device")
+                    Text(storageOverviewSubtitle)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(AppPalette.mutedText)
                         .lineLimit(2)
@@ -134,13 +137,17 @@ struct InsightsView: View {
                     .allowsHitTesting(false)
             }
 
-            StorageDashboardRingView(
-                progress: deviceStorage.usedFraction,
-                centerTitle: ringPercentText,
-                centerSubtitle: "Used",
-                size: 172,
-                lineWidth: 18
-            )
+            if isRefreshingStorageInsights && deviceStorage.usedFraction == nil {
+                StorageRingSkeletonView(size: 172, lineWidth: 18)
+            } else {
+                StorageDashboardRingView(
+                    progress: deviceStorage.usedFraction,
+                    centerTitle: ringPercentText,
+                    centerSubtitle: "Used",
+                    size: 172,
+                    lineWidth: 18
+                )
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -239,10 +246,15 @@ struct InsightsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            VStack(spacing: 10) {
-                ForEach(mediaBreakdownItems) { item in
-                    mediaMetricCard(item)
+            if viewModel.isScanning {
+                SectionLoadingCardView(title: "Refreshing media breakdown", rowCount: 3, showsHeader: false, showsMetricPills: false)
+            } else {
+                VStack(spacing: 10) {
+                    ForEach(mediaBreakdownItems) { item in
+                        mediaMetricCard(item)
+                    }
                 }
+                .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .top)))
             }
         }
         .padding(18)
@@ -527,9 +539,25 @@ struct InsightsView: View {
         return lastScanDate.formatted(date: .abbreviated, time: .shortened)
     }
 
+    private var storageOverviewSubtitle: String {
+        isRefreshingStorageInsights ? "Refreshing storage insights…" : "Current storage status for your device"
+    }
+
     private var ringPercentText: String {
         guard deviceStorage.usedFraction != nil else { return "N/A" }
         return deviceStorage.usedPercentText
+    }
+
+    private func refreshDeviceStorageIfNeeded() async {
+        guard !didRequestStorageRefresh else { return }
+        didRequestStorageRefresh = true
+        isRefreshingStorageInsights = true
+        try? await Task.sleep(for: .milliseconds(90))
+        let snapshot = DeviceStorageSnapshot.current()
+        withAnimation(.smooth(duration: 0.24)) {
+            deviceStorage = snapshot
+            isRefreshingStorageInsights = false
+        }
     }
 
     private var storageHealthIconName: String {
@@ -557,6 +585,41 @@ struct InsightsView: View {
 
     private var horizontalPadding: CGFloat {
         UIDevice.current.userInterfaceIdiom == .pad ? 28 : 20
+    }
+}
+
+private struct StorageRingSkeletonView: View {
+    let size: CGFloat
+    let lineWidth: CGFloat
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(AppPalette.acid.opacity(0.10))
+                .frame(width: size, height: size)
+                .blur(radius: 14)
+
+            Circle()
+                .stroke(AppPalette.divider.opacity(0.55), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+
+            Circle()
+                .trim(from: 0.08, to: 0.62)
+                .stroke(AppPalette.acid.opacity(0.42), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .shadow(color: AppPalette.acid.opacity(0.26), radius: 14)
+
+            VStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(AppPalette.mutedIcon.opacity(0.34))
+                    .frame(width: 70, height: 26)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(AppPalette.acid.opacity(0.18))
+                    .frame(width: 46, height: 10)
+            }
+        }
+        .frame(width: size, height: size)
+        .loadingShimmer()
+        .accessibilityLabel("Refreshing storage insights")
     }
 }
 

@@ -23,6 +23,8 @@ struct ReviewSheetView: View {
     @State private var userKeptPhotoIDs: Set<String> = []
     @State private var activeBulkContactMergePreview: ContactBulkMergePreview?
     @State private var isPhotoGridPreparing: Bool = true
+    @State private var isVideoSectionPreparing: Bool = false
+    @State private var isContactSectionPreparing: Bool = false
     @State private var isShowingVideoCompressionPreview: Bool = false
     @State private var isCompressingBatchVideos: Bool = false
     @State private var batchCompressionProgress: BatchVideoCompressionProgressState?
@@ -54,6 +56,8 @@ struct ReviewSheetView: View {
         _selectedContactIDs = State(initialValue: viewModel.contactSelection(for: cluster.id, defaultIDs: defaultContactIDs))
         _selectedVideoIDs = State(initialValue: viewModel.videoSelection(for: cluster.id, defaultIDs: defaultVideoIDs))
         _isPhotoGridPreparing = State(initialValue: cluster.kind != .contacts && cluster.kind != .videos && cluster.kind != .compressedVideos && tiles.contains { $0.assetIdentifier != nil })
+        _isVideoSectionPreparing = State(initialValue: (cluster.kind == .videos || cluster.kind == .compressedVideos) && !videos.isEmpty)
+        _isContactSectionPreparing = State(initialValue: cluster.kind == .contacts && !cluster.contactGroups.isEmpty)
         _activeSortOption = State(initialValue: Self.persistedSortOption(for: cluster.kind))
     }
 
@@ -226,7 +230,7 @@ struct ReviewSheetView: View {
                     .zIndex(2)
 
                 ScrollView {
-                    VStack(spacing: 22) {
+                    LazyVStack(spacing: 22) {
                         reviewContent
                     }
                     .padding(.horizontal, 20)
@@ -425,15 +429,52 @@ struct ReviewSheetView: View {
     }
 
     private func prepareReviewMediaForDisplay() async {
+        if isContactsCluster {
+            await prepareContactSectionForDisplay()
+            return
+        }
+
         await validateVisibleMediaAssets()
-        guard !isContactsCluster, !isVideoCluster, !isCompressedVideoCluster, rawDisplayTiles.contains(where: { $0.assetIdentifier != nil }) else {
+
+        if isVideoCluster || isCompressedVideoCluster {
+            await prepareVideoSectionForDisplay()
+            return
+        }
+
+        guard rawDisplayTiles.contains(where: { $0.assetIdentifier != nil }) else {
             isPhotoGridPreparing = false
             return
         }
+
         isPhotoGridPreparing = true
-        try? await Task.sleep(for: .milliseconds(180))
+        try? await Task.sleep(for: .milliseconds(140))
         withAnimation(.smooth(duration: 0.22)) {
             isPhotoGridPreparing = false
+        }
+    }
+
+    private func prepareContactSectionForDisplay() async {
+        guard !activeContactGroups.isEmpty else {
+            isContactSectionPreparing = false
+            return
+        }
+        isContactSectionPreparing = true
+        try? await Task.sleep(for: .milliseconds(120))
+        withAnimation(.smooth(duration: 0.20)) {
+            isContactSectionPreparing = false
+        }
+    }
+
+    private func prepareVideoSectionForDisplay() async {
+        let hasVideoContent = isCompressedVideoCluster ? !accessibleCompressedVideoRecords.isEmpty : !activeVideoGroups.isEmpty
+        guard hasVideoContent else {
+            isVideoSectionPreparing = false
+            return
+        }
+        isVideoSectionPreparing = true
+        try? await Task.sleep(for: .milliseconds(140))
+        withAnimation(.smooth(duration: 0.20)) {
+            isVideoSectionPreparing = false
         }
     }
 
@@ -472,7 +513,9 @@ struct ReviewSheetView: View {
 
             if !viewModel.contactAccess.canRead {
                 EmptyView()
-            } else if cluster.contactGroups.isEmpty {
+            } else if isContactSectionPreparing {
+                SectionLoadingCardView(title: "Loading duplicate contact groups", rowCount: min(max(cluster.contactGroups.count, 3), 6), showsHeader: true, showsMetricPills: false)
+            } else if activeContactGroups.isEmpty {
                 contactsEmptyState
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             } else {
@@ -487,6 +530,8 @@ struct ReviewSheetView: View {
                 if accessibleCompressedVideoRecords.isEmpty {
                     compressedVideoEmptyState
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
+                } else if isVideoSectionPreparing {
+                    SectionLoadingCardView(title: "Loading compressed video records", rowCount: min(max(accessibleCompressedVideoRecords.count, 3), 6), showsHeader: true, showsMetricPills: false)
                 } else {
                     compressedVideoManagementList
                 }
@@ -504,6 +549,8 @@ struct ReviewSheetView: View {
 
                 if !viewModel.access.canRead {
                     EmptyView()
+                } else if isVideoSectionPreparing {
+                    SectionLoadingCardView(title: "Loading local video thumbnails", rowCount: min(max(activeVideoGroups.flatMap(\.videos).count, 3), 6), showsHeader: true, showsMetricPills: false)
                 } else if activeVideoGroups.isEmpty {
                     videoEmptyState
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
