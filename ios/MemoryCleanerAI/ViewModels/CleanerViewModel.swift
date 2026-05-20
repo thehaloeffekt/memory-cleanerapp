@@ -762,7 +762,7 @@ final class CleanerViewModel {
                 videoSummary: kind == .videos ? VideoScanSummary(
                     videosScanned: summary.itemCount,
                     largeVideosFound: summary.itemCount,
-                    selectedForCompressionCount: summary.itemCount,
+                    selectedForCompressionCount: 0,
                     selectedForDeletionCount: 0,
                     originalStorageMB: summary.reclaimableMB,
                     estimatedStorageAfterCompressionMB: max(0, summary.reclaimableMB / 2),
@@ -992,14 +992,15 @@ final class CleanerViewModel {
 
     private static func videoCluster(_ cluster: CleanerCluster, groups: [VideoCleanupGroup]) -> CleanerCluster {
         let uniqueVideos = uniqueVideoItems(groups.flatMap(\.videos))
-        let originalStorage = uniqueVideos.filter(\.isSelectedByDefault).reduce(0) { $0 + $1.originalSizeMB }
-        let afterCompression = uniqueVideos.filter(\.isSelectedByDefault).reduce(0) { $0 + $1.balancedCompressedSizeMB }
+        let reviewableVideos = uniqueVideos.filter { !$0.isProtected && !$0.isRecommendedDeletion }
+        let originalStorage = reviewableVideos.reduce(0) { $0 + $1.originalSizeMB }
+        let afterCompression = reviewableVideos.reduce(0) { $0 + $1.balancedCompressedSizeMB }
         let savings = max(0, originalStorage - afterCompression)
         let summary = VideoScanSummary(
             videosScanned: uniqueVideos.count,
             largeVideosFound: uniqueVideos.count,
-            selectedForCompressionCount: uniqueVideos.filter { $0.isSelectedByDefault && !$0.isRecommendedDeletion }.count,
-            selectedForDeletionCount: uniqueVideos.filter { $0.isSelectedByDefault && $0.isRecommendedDeletion }.count,
+            selectedForCompressionCount: 0,
+            selectedForDeletionCount: 0,
             originalStorageMB: originalStorage,
             estimatedStorageAfterCompressionMB: afterCompression,
             estimatedSavingsMB: savings,

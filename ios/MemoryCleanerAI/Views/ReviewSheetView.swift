@@ -51,7 +51,7 @@ struct ReviewSheetView: View {
         let videos = cluster.videoGroups.flatMap(\.videos)
         let defaultTileIDs = Set(tiles.filter { !$0.isKeeper && !$0.isFavorite }.map(\.id))
         let defaultContactIDs = Set<String>()
-        let defaultVideoIDs = Set(videos.filter { $0.isSelectedByDefault && !$0.isProtected }.map(\.id))
+        let defaultVideoIDs = Set<String>()
         _selectedTileIDs = State(initialValue: viewModel.photoSelection(for: cluster.id, defaultIDs: defaultTileIDs))
         _selectedContactIDs = State(initialValue: viewModel.contactSelection(for: cluster.id, defaultIDs: defaultContactIDs))
         _selectedVideoIDs = State(initialValue: viewModel.videoSelection(for: cluster.id, defaultIDs: defaultVideoIDs))
@@ -940,9 +940,9 @@ struct ReviewSheetView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 118), spacing: 10)], spacing: 10) {
                 metric("Videos Scanned", value: "\(cluster.videoSummary.videosScanned.compactCountFormatted)")
                 metric("Large Videos Found", value: "\(cluster.videoSummary.largeVideosFound.compactCountFormatted)")
-                metric("Selected for Compression", value: "\(selectedVideoIDs.count.compactCountFormatted)")
+                metric("Manually Selected", value: "\(selectedVideoIDs.count.compactCountFormatted)")
                 metric("Original Storage Size", value: selectedOriginalVideoMB.storageFormatted)
-                metric("Can Be Saved", value: selectedVideoSavingsMB.storageFormatted)
+                metric("Selected Savings", value: selectedVideoSavingsMB.storageFormatted)
                 metric("Estimated Reduction", value: selectedVideoReduction.formatted(.percent.precision(.fractionLength(0))))
             }
         }
@@ -1015,32 +1015,7 @@ struct ReviewSheetView: View {
 
     private var videoGroupedResults: some View {
         LazyVStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                Button("Deselect All") {
-                    withAnimation(.snappy) {
-                        selectedVideoIDs.removeAll()
-                    }
-                }
-                .font(.caption.weight(.black))
-                .foregroundStyle(AppPalette.acid)
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .premiumGlassControl(cornerRadius: 22)
-                .buttonStyle(PremiumPressButtonStyle())
-
-                Button("Select Recommended") {
-                    withAnimation(.snappy) {
-                        selectedVideoIDs = recommendedVideoIDs
-                    }
-                }
-                .font(.caption.weight(.black))
-                .foregroundStyle(AppPalette.ink)
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .background(AppPalette.actionGradient, in: .rect(cornerRadius: 22, style: .continuous))
-                .shadow(color: AppPalette.acid.opacity(0.22), radius: 14, y: 8)
-                .buttonStyle(PremiumPressButtonStyle())
-            }
+            manualVideoReviewGuide
 
             ForEach(Array(sortedVideoGroups.enumerated()), id: \.element.id) { index, group in
                 VideoCleanupGroupView(
@@ -1056,6 +1031,45 @@ struct ReviewSheetView: View {
                 .contentReveal(delay: min(0.16, Double(index) * 0.018))
             }
         }
+    }
+
+    private var manualVideoReviewGuide: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "hand.tap.fill")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.ink)
+                    .frame(width: 44, height: 44)
+                    .background(AppPalette.actionGradient, in: .circle)
+                    .shadow(color: AppPalette.acid.opacity(0.22), radius: 12, y: 7)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Manual video review")
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Text("No videos are selected automatically. Tap Review on a video to view details, compression size, and estimated time before deciding whether to compress it.")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AppPalette.mutedText)
+                        .lineSpacing(2)
+                }
+            }
+
+            if !selectedVideoIDs.isEmpty {
+                Button("Deselect All Selected Videos") {
+                    withAnimation(.snappy) {
+                        selectedVideoIDs.removeAll()
+                    }
+                }
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .premiumGlassControl(cornerRadius: 22)
+                .buttonStyle(PremiumPressButtonStyle())
+            }
+        }
+        .padding(16)
+        .memoryCard(cornerRadius: 26)
     }
 
     private var videoLimitedPermissionCard: some View {
@@ -1129,7 +1143,7 @@ struct ReviewSheetView: View {
                 Text("Safe video cleanup")
                     .font(.headline.weight(.black))
                     .foregroundStyle(AppPalette.primaryText)
-                Text("Originals are never deleted automatically. Review selected videos before compression and favorites stay protected.")
+                Text("Originals are never deleted automatically. Videos start unselected, and each one must be reviewed or selected manually before compression.")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(AppPalette.mutedText)
             }
@@ -1151,7 +1165,7 @@ struct ReviewSheetView: View {
                 Text("Compression Safety")
                     .font(.headline.weight(.black))
                     .foregroundStyle(AppPalette.primaryText)
-                Text("Compression creates a smaller copy. If you later move the original to Recently Deleted and then empty Recently Deleted, the original quality cannot be restored from the smaller copy.")
+                Text("Compression creates a smaller copy. Review each video’s size, savings, and estimated compression time first. If you later move the original to Recently Deleted and then empty Recently Deleted, the original quality cannot be restored from the smaller copy.")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(AppPalette.mutedText)
                     .lineSpacing(2)
@@ -1313,7 +1327,7 @@ struct ReviewSheetView: View {
             Button {
                 prepareVideoCompressionPreview()
             } label: {
-                Label("Review & Compress", systemImage: "video.fill")
+                Label("Review Selected & Compress", systemImage: "video.fill")
                     .font(.headline.weight(.black))
                     .frame(maxWidth: .infinity)
                     .frame(height: 56)
@@ -1738,7 +1752,7 @@ struct ReviewSheetView: View {
     }
 
     private var recommendedVideoIDs: Set<String> {
-        Set(uniqueVideos.filter { $0.isSelectedByDefault && !$0.isProtected }.map(\.id))
+        Set<String>()
     }
 
     private var selectedVideos: [VideoCleanupItem] {
@@ -1874,7 +1888,7 @@ struct ReviewSheetView: View {
     private var videoSummarySubtitle: String {
         if !viewModel.access.canRead { return viewModel.access.displayMessage }
         if cluster.videoGroups.isEmpty { return cluster.subtitle }
-        return "\(cluster.videoGroups.count) sections found. Large videos are selected for compression. Originals are never deleted automatically."
+        return "\(cluster.videoGroups.count) sections found. Nothing is selected automatically. Review each video, check the estimated compression time, then choose what to compress."
     }
 
     private var sortControl: some View {
@@ -2199,10 +2213,9 @@ struct ReviewSheetView: View {
     }
 
     private func videoItemRecommendationScore(_ video: VideoCleanupItem) -> Double {
-        let selectedBoost = video.isSelectedByDefault ? 220.0 : 0.0
         let protectedPenalty = video.isProtected ? -320.0 : 0.0
         let recordingBoost = video.badges.contains("Screen Recording") ? 100.0 : 0.0
-        return Double(video.balancedSavingsMB) + selectedBoost + recordingBoost + protectedPenalty
+        return Double(video.balancedSavingsMB) + recordingBoost + protectedPenalty
     }
 
     private func contactRecommendationScore(_ group: ContactCleanupGroup) -> Double {
@@ -3806,14 +3819,16 @@ private struct VideoCleanupGroupView: View {
         VStack(alignment: .leading, spacing: 14) {
             groupHeader
 
-            LazyVStack(spacing: 14) {
-                ForEach(group.videos) { video in
+            LazyVStack(spacing: 18) {
+                ForEach(Array(group.videos.enumerated()), id: \.element.id) { index, video in
                     VideoCleanupRowView(
                         video: video,
+                        positionLabel: "Video \(index + 1) of \(group.videos.count)",
                         isSelected: selectedVideoIDs.contains(video.id),
                         isCompressed: compressedOriginalIDs.contains(video.assetIdentifier),
                         compressedSizeMB: compressedSizeMB(for: video),
                         savingsMB: savingsMB(for: video),
+                        estimatedTimeText: VideoCompressionTimeEstimator.estimateRangeText(for: video, level: compressionLevel),
                         onViewDetails: { previewVideo = video },
                         onToggleSelection: { toggle(video) },
                         onUnavailable: onUnavailable
@@ -3842,7 +3857,7 @@ private struct VideoCleanupGroupView: View {
                     .lineLimit(2)
             }
             Spacer(minLength: 8)
-            Text(group.suggestedAction)
+            Text("Manual")
                 .font(.caption2.weight(.black))
                 .foregroundStyle(AppPalette.ink)
                 .padding(.horizontal, 10)
@@ -3875,10 +3890,12 @@ private struct VideoCleanupGroupView: View {
 
 private struct VideoCleanupRowView: View {
     let video: VideoCleanupItem
+    let positionLabel: String
     let isSelected: Bool
     let isCompressed: Bool
     let compressedSizeMB: Int
     let savingsMB: Int
+    let estimatedTimeText: String
     let onViewDetails: () -> Void
     let onToggleSelection: () -> Void
     let onUnavailable: (String) -> Void
@@ -3887,12 +3904,14 @@ private struct VideoCleanupRowView: View {
     @State private var didFailThumbnail: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 13) {
+            videoIdentityHeader
+
             Button(action: onViewDetails) {
                 thumbnailView
             }
             .buttonStyle(PremiumPressButtonStyle())
-            .accessibilityLabel("Open video details")
+            .accessibilityLabel("Review video details")
 
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 7) {
@@ -3922,31 +3941,67 @@ private struct VideoCleanupRowView: View {
             }
 
             HStack(spacing: 10) {
-                Button("View Details", action: onViewDetails)
+                Button(action: onViewDetails) {
+                    Label("Review", systemImage: "doc.text.magnifyingglass")
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.ink)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(AppPalette.actionGradient, in: .rect(cornerRadius: 24, style: .continuous))
+                        .overlay { RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(AppPalette.primaryText.opacity(0.18), lineWidth: 1) }
+                }
+                .buttonStyle(PremiumPressButtonStyle())
+                .accessibilityLabel("Review \(video.displayTitle) before compressing")
+
+                Text("Est. \(estimatedTimeText)")
                     .font(.caption.weight(.black))
                     .foregroundStyle(AppPalette.acid)
-                    .frame(minHeight: 44)
-
-                Spacer()
-
-                Text("Saves \(savingsMB.storageFormatted)")
-                    .font(.caption.weight(.black))
-                    .foregroundStyle(AppPalette.acid)
-                    .contentTransition(.numericText())
+                    .lineLimit(2)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: 132, alignment: .trailing)
             }
         }
-        .padding(14)
-        .background(cardBackground, in: .rect(cornerRadius: 26, style: .continuous))
+        .padding(15)
+        .background(cardBackground, in: .rect(cornerRadius: 28, style: .continuous))
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(isSelected ? AppPalette.acid : AppPalette.border.opacity(0.76))
+                .frame(width: 4)
+                .padding(.vertical, 18)
+        }
         .overlay {
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .stroke(cardStroke, lineWidth: isSelected || isCompressed ? 2 : 1)
         }
-        .shadow(color: cardShadow, radius: isSelected || isCompressed ? 16 : 9, y: 7)
+        .shadow(color: cardShadow, radius: isSelected || isCompressed ? 16 : 10, y: 8)
         .scaleEffect(isSelected ? 1.006 : 1)
         .animation(.snappy(duration: 0.18), value: isSelected)
         .animation(.snappy(duration: 0.22), value: thumbnail)
         .onAppear(perform: loadThumbnail)
         .onDisappear(perform: cancelThumbnailRequest)
+    }
+
+    private var videoIdentityHeader: some View {
+        HStack(spacing: 8) {
+            Label(positionLabel, systemImage: "play.rectangle.fill")
+                .font(.system(size: 10, weight: .black, design: .rounded))
+                .foregroundStyle(AppPalette.ink)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(AppPalette.actionGradient, in: .capsule)
+                .overlay { Capsule().stroke(AppPalette.primaryText.opacity(0.18), lineWidth: 1) }
+
+            Text(video.fileTypeLabel)
+                .font(.caption2.weight(.black))
+                .foregroundStyle(AppPalette.secondaryText)
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            Text(video.originalSizeMB.storageFormatted)
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.primaryText)
+        }
     }
 
     private var thumbnailView: some View {
@@ -4006,6 +4061,7 @@ private struct VideoCleanupRowView: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 7)], alignment: .leading, spacing: 7) {
             statPill("Original", value: video.originalSizeMB.storageFormatted)
             statPill("Saves", value: savingsMB.storageFormatted)
+            statPill("Est. Time", value: estimatedTimeText)
             statPill(video.resolutionLabel, value: video.frameRateLabel)
         }
     }
@@ -4016,7 +4072,7 @@ private struct VideoCleanupRowView: View {
                 statusPill("Protected", filled: true)
             } else {
                 Button(action: onToggleSelection) {
-                    Label(isSelected ? "Selected" : "Not Selected", systemImage: isSelected ? "checkmark.circle.fill" : "circle")
+                    Label(isSelected ? "Selected" : "Select", systemImage: isSelected ? "checkmark.circle.fill" : "circle")
                         .font(.caption.weight(.black))
                         .foregroundStyle(isSelected ? AppPalette.ink : AppPalette.primaryText)
                         .lineLimit(1)
@@ -4051,9 +4107,9 @@ private struct VideoCleanupRowView: View {
     }
 
     private var cardBackground: LinearGradient {
-        if isSelected { return LinearGradient(colors: [AppPalette.acid.opacity(0.14), AppPalette.elevatedBase.opacity(0.94), AppPalette.background.opacity(0.78)], startPoint: .topLeading, endPoint: .bottomTrailing) }
-        if isCompressed { return LinearGradient(colors: [AppPalette.acid.opacity(0.10), AppPalette.elevatedBase.opacity(0.90), AppPalette.background.opacity(0.76)], startPoint: .topLeading, endPoint: .bottomTrailing) }
-        return LinearGradient(colors: [AppPalette.elevatedBase.opacity(0.74), AppPalette.background.opacity(0.56)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        if isSelected { return LinearGradient(colors: [AppPalette.acid.opacity(0.16), AppPalette.elevatedBase.opacity(0.96), AppPalette.background.opacity(0.82)], startPoint: .topLeading, endPoint: .bottomTrailing) }
+        if isCompressed { return LinearGradient(colors: [AppPalette.acid.opacity(0.10), AppPalette.elevatedBase.opacity(0.92), AppPalette.background.opacity(0.78)], startPoint: .topLeading, endPoint: .bottomTrailing) }
+        return LinearGradient(colors: [AppPalette.elevatedBase.opacity(0.84), AppPalette.background.opacity(0.62)], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
     private var cardStroke: Color {
@@ -5212,6 +5268,7 @@ private struct VideoDetailsView: View {
                 SafetyMetricView(title: "Original", value: video.originalSizeMB.storageFormatted)
                 SafetyMetricView(title: "Compressed", value: compressedSizeMB.storageFormatted)
                 SafetyMetricView(title: "Savings", value: savingsMB.storageFormatted)
+                SafetyMetricView(title: "Est. Time", value: VideoCompressionTimeEstimator.estimateRangeText(for: video, level: compressionLevel))
                 SafetyMetricView(title: "Reduction", value: reductionText)
             }
 
@@ -5228,7 +5285,7 @@ private struct VideoDetailsView: View {
                                 Text(level.rawValue)
                                     .font(.caption.weight(.black))
                                     .foregroundStyle(AppPalette.primaryText)
-                                Text("Target: \(VideoCompressionService.compressedResolution(for: video, level: level)) • approx \(VideoCompressionService.estimatedCompressedSizeMB(for: video, level: level).storageFormatted)")
+                                Text("Target: \(VideoCompressionService.compressedResolution(for: video, level: level)) • approx \(VideoCompressionService.estimatedCompressedSizeMB(for: video, level: level).storageFormatted) • \(VideoCompressionTimeEstimator.estimateRangeText(for: video, level: level))")
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(AppPalette.mutedText)
                             }

@@ -161,8 +161,8 @@ nonisolated enum VideoLibraryService {
             infos: longestVideos.filter { !consumedInPrimarySections.contains($0.localIdentifier) },
             id: "longest-videos",
             title: "Longest Videos",
-            subtitle: "Long clips that can be reviewed or compressed",
-            suggestedAction: "Review & Compress",
+            subtitle: "Long clips ready for manual review",
+            suggestedAction: "Manual Review",
             confidence: 0.88,
             consumed: &consumedInPrimarySections
         )
@@ -171,8 +171,8 @@ nonisolated enum VideoLibraryService {
             infos: screenRecordings.filter { !consumedInPrimarySections.contains($0.localIdentifier) },
             id: "screen-recordings",
             title: "Screen Recordings",
-            subtitle: "Recordings often have high cleanup potential",
-            suggestedAction: "Remove screen recording",
+            subtitle: "Recordings that may be worth reviewing individually",
+            suggestedAction: "Manual Review",
             confidence: 0.90,
             consumed: &consumedInPrimarySections
         )
@@ -181,8 +181,8 @@ nonisolated enum VideoLibraryService {
             infos: fourKVideos.filter { !consumedInPrimarySections.contains($0.localIdentifier) },
             id: "4k-videos",
             title: "4K Videos",
-            subtitle: "Compress from 4K to 1080p for storage savings",
-            suggestedAction: "Compress from 4K to 1080p",
+            subtitle: "Review each 4K video before choosing compression",
+            suggestedAction: "Manual Review",
             confidence: 0.92,
             consumed: &consumedInPrimarySections
         )
@@ -191,8 +191,8 @@ nonisolated enum VideoLibraryService {
             infos: compressibleVideos.filter { !consumedInPrimarySections.contains($0.localIdentifier) },
             id: "compressible-videos",
             title: "Compressible Videos",
-            subtitle: "High-bitrate videos with estimated savings",
-            suggestedAction: "Compress video",
+            subtitle: "High-bitrate videos with estimated savings to review manually",
+            suggestedAction: "Manual Review",
             confidence: 0.86,
             consumed: &consumedInPrimarySections
         )
@@ -211,8 +211,8 @@ nonisolated enum VideoLibraryService {
             infos: olderLargeVideos.filter { !consumedInPrimarySections.contains($0.localIdentifier) },
             id: "older-large-videos",
             title: "Older Large Videos",
-            subtitle: "Older heavy videos to review for cleanup",
-            suggestedAction: "Review & Compress",
+            subtitle: "Older heavy videos to review one at a time",
+            suggestedAction: "Manual Review",
             confidence: 0.80,
             consumed: &consumedInPrimarySections
         )
@@ -261,7 +261,6 @@ nonisolated enum VideoLibraryService {
 
     private static func makeVideoItem(from info: VideoAssetInfo, suggestedAction: String) -> VideoCleanupItem {
         let action = actionLabel(for: info, fallback: suggestedAction)
-        let isSelected = !info.isFavorite && info.estimatedSavingsMB >= 30 && action != "Already Optimized"
         let compressedSize = max(1, info.estimatedCompressedSizeMB(for: .balanced))
 
         return VideoCleanupItem(
@@ -284,7 +283,7 @@ nonisolated enum VideoLibraryService {
             locationLatitude: info.locationLatitude,
             locationLongitude: info.locationLongitude,
             fileTypeLabel: info.fileTypeLabel,
-            isSelectedByDefault: isSelected,
+            isSelectedByDefault: false,
             isFavorite: info.isFavorite,
             isProtected: info.isFavorite,
             isRecommendedDeletion: false,
@@ -298,16 +297,16 @@ nonisolated enum VideoLibraryService {
     private static func makeSummary(from infos: [VideoAssetInfo], groups: [VideoCleanupGroup]) -> VideoScanSummary {
         let groupedVideoIDs = Set(groups.flatMap { group in group.videos.map(\.assetIdentifier) })
         let uniqueVideos = uniqueVideos(from: infos).filter { groupedVideoIDs.contains($0.localIdentifier) }
-        let selectedVideos = uniqueVideos.filter { !$0.isFavorite && $0.estimatedSavingsMB >= 30 && actionLabel(for: $0, fallback: "Compress video") != "Already Optimized" }
-        let originalStorage = selectedVideos.reduce(0) { $0 + $1.estimatedSizeMB }
-        let afterCompression = selectedVideos.reduce(0) { $0 + $1.estimatedCompressedSizeMB(for: .balanced) }
+        let reviewableVideos = uniqueVideos.filter { !$0.isFavorite && actionLabel(for: $0, fallback: "Manual Review") != "Already Optimized" }
+        let originalStorage = reviewableVideos.reduce(0) { $0 + $1.estimatedSizeMB }
+        let afterCompression = reviewableVideos.reduce(0) { $0 + $1.estimatedCompressedSizeMB(for: .balanced) }
         let savings = max(0, originalStorage - afterCompression)
         let reduction = originalStorage > 0 ? Double(savings) / Double(originalStorage) : 0
 
         return VideoScanSummary(
             videosScanned: infos.count,
             largeVideosFound: uniqueVideos.filter(\.isCleanupWorthy).count,
-            selectedForCompressionCount: selectedVideos.count,
+            selectedForCompressionCount: 0,
             selectedForDeletionCount: 0,
             originalStorageMB: originalStorage,
             estimatedStorageAfterCompressionMB: afterCompression,
@@ -330,10 +329,10 @@ nonisolated enum VideoLibraryService {
     private static func actionLabel(for info: VideoAssetInfo, fallback: String) -> String {
         if info.isFavorite { return "Favorite — Keep" }
         if info.estimatedSavingsMB < 18 && !info.isScreenRecording { return "Already Optimized" }
-        if info.isScreenRecording { return "Remove screen recording" }
-        if info.is4K { return "Compress from 4K to 1080p" }
-        if info.estimatedSizeMB >= 500 { return "Large File" }
-        if info.durationSeconds >= 600 { return "Compress Recommended" }
+        if info.isScreenRecording { return "Review screen recording" }
+        if info.is4K { return "Review 4K compression" }
+        if info.estimatedSizeMB >= 500 { return "Review large file" }
+        if info.durationSeconds >= 600 { return "Review long video" }
         return fallback
     }
 
@@ -386,7 +385,7 @@ nonisolated enum VideoScanStage: String, Sendable {
     case findingLargeVideos = "Reading video metadata"
     case checkingDuration = "Checking video duration"
     case estimatingCompression = "Preparing video previews"
-    case preparingRecommendations = "Preparing recommendations"
+    case preparingRecommendations = "Preparing video review list"
 }
 
 nonisolated enum VideoCompressionLevel: String, CaseIterable, Sendable {
