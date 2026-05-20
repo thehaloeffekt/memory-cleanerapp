@@ -249,7 +249,7 @@ struct ProfileSettingsView: View {
             }
 
             Button {
-                Task { await viewModel.startSmartScan() }
+                viewModel.startScanFromUserAction()
             } label: {
                 Label(viewModel.access.canRead ? "Refresh private scan" : "Review photo access", systemImage: "arrow.triangle.2.circlepath")
                     .font(.headline.weight(.black))

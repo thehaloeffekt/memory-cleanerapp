@@ -105,7 +105,7 @@ struct ProtectView: View {
             }
 
             Button {
-                Task { await viewModel.startSmartScan() }
+                viewModel.startScanFromUserAction()
             } label: {
                 Label(accessButtonTitle, systemImage: viewModel.isScanning ? "waveform.path.ecg" : "sparkles")
                     .font(.headline.weight(.black))
@@ -139,14 +139,14 @@ struct ProtectView: View {
     }
 
     private var accessButtonTitle: String {
-        if viewModel.isScanning { return "Scanning privately..." }
+        if viewModel.isScanning { return "Scanning privately…" }
         return viewModel.access.canRead ? "Run private scan" : "Allow photo access"
     }
 
     private var scanStatusStrip: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Refreshing access and scan results")
+                Text(viewModel.scanStageText == "Starting scan…" ? "Starting private scan" : "Refreshing access and scan results")
                     .font(.caption.weight(.black))
                     .foregroundStyle(AppPalette.primaryText.opacity(0.86))
                 Spacer()

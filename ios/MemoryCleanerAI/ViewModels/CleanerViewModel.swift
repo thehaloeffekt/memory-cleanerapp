@@ -115,6 +115,7 @@ final class CleanerViewModel {
     var previousReclaimableMB: Int?
     var compressedVideoRecords: [CompressedVideoRecord] = []
     var reviewSkipSummary: MediaReviewSkipSummary = .empty
+    @ObservationIgnored private var activeScanTask: Task<Void, Never>?
 
     var clusters: [CleanerCluster] = []
     let insights: [StorageInsight] = StorageInsight.samples
@@ -373,15 +374,32 @@ final class CleanerViewModel {
         phase = .ready
     }
 
+    func startScanFromUserAction(isAutomaticRefresh: Bool = false) {
+        guard prepareImmediateScanFeedback() else { return }
+        activeScanTask?.cancel()
+        activeScanTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.runSmartScanAfterFeedback(isAutomaticRefresh: isAutomaticRefresh)
+            self.activeScanTask = nil
+        }
+    }
+
     func startSmartScan(isAutomaticRefresh: Bool = false) async {
+        guard prepareImmediateScanFeedback() else { return }
+        await runSmartScanAfterFeedback(isAutomaticRefresh: isAutomaticRefresh)
+    }
+
+    @discardableResult
+    private func prepareImmediateScanFeedback() -> Bool {
         guard !isScanning else {
             scanStageText = "Scan already running"
             pulseSeed += 1
-            return
+            return false
         }
-        phase = .requestingAccess
+
+        phase = .scanning
         scanProgress = 0
-        scanStageText = PhotoScanStage.readingLibrary.rawValue
+        scanStageText = "Starting scan…"
         scannedPhotoCount = 0
         totalPhotoScanCount = 0
         scannedContactCount = 0
@@ -389,6 +407,25 @@ final class CleanerViewModel {
         scannedVideoCount = 0
         totalVideoScanCount = 0
         pulseSeed += 1
+        return true
+    }
+
+    private func runSmartScanAfterFeedback(isAutomaticRefresh: Bool) async {
+        await allowScanFeedbackToRender()
+        guard !Task.isCancelled else { return }
+        await performSmartScan(isAutomaticRefresh: isAutomaticRefresh)
+    }
+
+    private func allowScanFeedbackToRender() async {
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(90))
+        await Task.yield()
+    }
+
+    private func performSmartScan(isAutomaticRefresh: Bool) async {
+        scanStageText = "Preparing scan…"
+        scanProgress = max(scanProgress, 0.01)
+        phase = .requestingAccess
 
         if access == .notDetermined && !isAutomaticRefresh {
             access = await PhotoLibraryService.requestAccess()
@@ -405,11 +442,15 @@ final class CleanerViewModel {
         guard access.canRead || contactAccess.canRead else {
             phase = .ready
             scanProgress = 0
+            scanStageText = "Scan Could Not Start"
+            pulseSeed += 1
             return
         }
 
         phase = .scanning
+        scanStageText = PhotoScanStage.readingLibrary.rawValue
         scanProgress = 0.04
+        await Task.yield()
 
         let photoResult: PhotoLibraryScanResult
         if access.canRead {

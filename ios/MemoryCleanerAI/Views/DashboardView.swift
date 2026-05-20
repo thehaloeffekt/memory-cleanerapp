@@ -81,7 +81,7 @@ struct DashboardView: View {
             }
 
             Button {
-                Task { await viewModel.startSmartScan() }
+                viewModel.startScanFromUserAction()
             } label: {
                 Label(buttonTitle, systemImage: viewModel.isScanning ? "waveform.path.ecg" : "sparkles")
                     .font(.headline.weight(.black))
@@ -258,7 +258,7 @@ struct DashboardView: View {
             VStack(spacing: 10) {
                 statusLine(label: "Last scanned", value: lastScannedText)
                 statusLine(label: "Library", value: libraryConnectionText)
-                statusLine(label: "Status", value: viewModel.isScanning ? "Refreshing now" : scanFreshnessText)
+                statusLine(label: "Status", value: viewModel.isScanning ? "Scanning…" : scanFreshnessText)
                 if viewModel.isScanning {
                     statusLine(label: "Now", value: viewModel.scanProgressDetail)
                     AnimatedScanLineView(height: 7)
@@ -266,9 +266,9 @@ struct DashboardView: View {
             }
 
             Button {
-                Task { await viewModel.startSmartScan() }
+                viewModel.startScanFromUserAction()
             } label: {
-                dashboardActionLabel(title: scanStatusButtonTitle, icon: viewModel.hasCompletedScanResults ? "arrow.clockwise.circle.fill" : "sparkles")
+                dashboardActionLabel(title: scanStatusButtonTitle, icon: viewModel.isScanning ? "waveform.path.ecg" : (viewModel.hasCompletedScanResults ? "arrow.clockwise.circle.fill" : "sparkles"))
             }
             .buttonStyle(PremiumPressButtonStyle())
             .disabled(viewModel.isScanning)
@@ -378,7 +378,7 @@ struct DashboardView: View {
     private var scanProgressCard: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Text("Scanning your photo library…")
+                Text("Scanning Your Library")
                     .font(.caption.weight(.black))
                     .foregroundStyle(AppPalette.primaryText.opacity(0.86))
                 Spacer()

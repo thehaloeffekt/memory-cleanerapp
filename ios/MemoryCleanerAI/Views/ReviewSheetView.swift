@@ -827,7 +827,7 @@ struct ReviewSheetView: View {
                 .multilineTextAlignment(.center)
                 .lineSpacing(2)
             Button("Scan Again") {
-                Task { await viewModel.startSmartScan() }
+                viewModel.startScanFromUserAction()
             }
             .font(.headline.weight(.black))
             .foregroundStyle(AppPalette.ink)
@@ -1103,7 +1103,7 @@ struct ReviewSheetView: View {
                 .multilineTextAlignment(.center)
                 .lineSpacing(2)
             Button("Scan Again") {
-                Task { await viewModel.startSmartScan() }
+                viewModel.startScanFromUserAction()
             }
             .font(.headline.weight(.black))
             .foregroundStyle(AppPalette.ink)
@@ -1479,7 +1479,7 @@ struct ReviewSheetView: View {
                 .multilineTextAlignment(.center)
                 .lineSpacing(2)
             Button("Scan Again") {
-                Task { await viewModel.startSmartScan() }
+                viewModel.startScanFromUserAction()
             }
             .font(.headline.weight(.black))
             .foregroundStyle(AppPalette.ink)
@@ -2857,7 +2857,7 @@ struct ReviewSheetView: View {
             Task {
                 viewModel.contactAccess = await ContactCleanupService.requestAccess()
                 if viewModel.contactAccess.canRead {
-                    await viewModel.startSmartScan()
+                    viewModel.startScanFromUserAction()
                 }
             }
             return
