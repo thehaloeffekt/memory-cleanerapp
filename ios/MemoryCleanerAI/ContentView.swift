@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @State private var viewModel = CleanerViewModel()
     @State private var storeViewModel = StoreViewModel()
+    @State private var adGate = AdMobLoadGateService.shared
     @State private var didStartLaunchFlow: Bool = false
     @State private var startupState: StartupFlowState = .splash
     @AppStorage("memoryCleanerAI.didCompletePermissionOnboarding") private var didCompletePermissionOnboarding: Bool = false
@@ -32,7 +33,11 @@ struct ContentView: View {
         .task {
             guard !didStartLaunchFlow else { return }
             didStartLaunchFlow = true
+            updateAdGateState()
             await runStartupFlow()
+        }
+        .task(id: adGateStateToken) {
+            updateAdGateState()
         }
         .sensoryFeedback(.success, trigger: viewModel.pulseSeed)
         .sensoryFeedback(.selection, trigger: viewModel.selectedTab)
@@ -83,6 +88,28 @@ struct ContentView: View {
         )
     }
 
+    private var adGateStateToken: String {
+        [
+            startupState == .app ? "app" : "pre-app",
+            viewModel.selectedTab.rawValue,
+            viewModel.phase.rawValue,
+            viewModel.reviewPath.isEmpty ? "no-review" : "review-open",
+            storeViewModel.hasLoadedCustomerInfo ? "store-loaded" : "store-loading",
+            storeViewModel.isAdFreeUser ? "ad-free" : "free"
+        ].joined(separator: "|")
+    }
+
+    private func updateAdGateState() {
+        adGate.update(
+            appIsReady: startupState == .app,
+            dashboardVisible: startupState == .app && viewModel.selectedTab == .clean,
+            initialScanComplete: !viewModel.isScanning,
+            revenueCatLoaded: storeViewModel.hasLoadedCustomerInfo,
+            isAdFreeUser: storeViewModel.isAdFreeUser,
+            isSensitiveFlowActive: !viewModel.reviewPath.isEmpty
+        )
+    }
+
     private func runStartupFlow() async {
         await viewModel.prepareForLaunch()
         try? await Task.sleep(for: .seconds(2.35))
@@ -96,7 +123,10 @@ struct ContentView: View {
             withAnimation(.smooth(duration: 0.42)) {
                 startupState = .app
             }
-            Task { await viewModel.startStartupScanIfPossible() }
+            Task {
+                await viewModel.startStartupScanIfPossible()
+                updateAdGateState()
+            }
         }
     }
 
@@ -107,7 +137,9 @@ struct ContentView: View {
             withAnimation(.smooth(duration: 0.38)) {
                 startupState = .app
             }
+            updateAdGateState()
             await viewModel.startStartupScanIfPossible()
+            updateAdGateState()
         }
     }
 
@@ -116,7 +148,11 @@ struct ContentView: View {
         withAnimation(.smooth(duration: 0.38)) {
             startupState = .app
         }
-        Task { await viewModel.startStartupScanIfPossible() }
+        updateAdGateState()
+        Task {
+            await viewModel.startStartupScanIfPossible()
+            updateAdGateState()
+        }
     }
 
     @ViewBuilder

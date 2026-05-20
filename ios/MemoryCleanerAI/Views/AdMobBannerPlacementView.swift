@@ -27,8 +27,11 @@ struct AdMobBannerPlacementView: View {
     let placement: AdMobPlacement
 
     @State private var adConsent = AdMobConsentService.shared
+    @State private var adGate = AdMobLoadGateService.shared
     @State private var didLoadAd: Bool = false
     @State private var didFailToLoadAd: Bool = false
+    @State private var failedLoadAttempts: Int = 0
+    @State private var retrySeed: Int = 0
     @State private var isShowingPaywall: Bool = false
 
     var body: some View {
@@ -48,19 +51,26 @@ struct AdMobBannerPlacementView: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
             }
         }
-        .task {
-            guard !store.isAdFreeUser else { return }
-            await adConsent.prepareForAds()
+        .task(id: adGate.canLoadAds) {
+            guard adGate.canLoadAds, !store.isAdFreeUser else { return }
+            await adConsent.prepareForAdsIfAllowed(reason: "\(placement.rawValue) banner visible")
+        }
+        .onChange(of: store.isAdFreeUser) { _, isAdFree in
+            if isAdFree {
+                didLoadAd = false
+                didFailToLoadAd = true
+            }
         }
         .fullScreenCover(isPresented: $isShowingPaywall) {
             PaywallView(store: store)
         }
         .animation(.snappy(duration: 0.22), value: store.isAdFreeUser)
         .animation(.snappy(duration: 0.22), value: didFailToLoadAd)
+        .animation(.snappy(duration: 0.22), value: adGate.canLoadAds)
     }
 
     private var shouldShowAdContainer: Bool {
-        !store.isAdFreeUser && !didFailToLoadAd && adConsent.canRequestAds
+        adGate.canLoadAds && !store.isAdFreeUser && !didFailToLoadAd && adConsent.canRequestAds && MonetizationConfig.hasValidBannerAdUnitIdentifier
     }
 
     private var header: some View {
@@ -95,14 +105,13 @@ struct AdMobBannerPlacementView: View {
                     adSize: adSize,
                     adUnitIdentifier: MonetizationConfig.activeBannerAdUnitIdentifier,
                     rootViewController: UIApplication.shared.adMobTopMostViewController,
-                    onLoaded: { didLoadAd = true },
-                    onFailed: {
-                        didLoadAd = false
-                        didFailToLoadAd = true
-                    }
+                    retrySeed: retrySeed,
+                    onLoaded: handleAdLoaded,
+                    onFailed: handleAdFailed
                 )
                 .frame(width: adSize.size.width, height: adSize.size.height)
                 .opacity(didLoadAd ? 1 : 0.01)
+                .id("\(placement.rawValue)-\(retrySeed)")
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, minHeight: adSize.size.height)
@@ -110,6 +119,35 @@ struct AdMobBannerPlacementView: View {
         .frame(height: 92)
         .clipped()
         .accessibilityLabel("Advertisement")
+    }
+
+    private func handleAdLoaded() {
+        failedLoadAttempts = 0
+        didFailToLoadAd = false
+        didLoadAd = true
+        #if DEBUG
+        print("AdMob banner loaded for \(placement.rawValue)")
+        #endif
+    }
+
+    private func handleAdFailed() {
+        didLoadAd = false
+        failedLoadAttempts += 1
+        #if DEBUG
+        print("AdMob banner failed for \(placement.rawValue). attempt=\(failedLoadAttempts)")
+        #endif
+        guard failedLoadAttempts < 2, adGate.canLoadAds, !store.isAdFreeUser else {
+            didFailToLoadAd = true
+            if failedLoadAttempts >= 2 {
+                adConsent.disableAdsForSession(reason: "Banner failed after one retry")
+            }
+            return
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard adGate.canLoadAds, !store.isAdFreeUser else { return }
+            retrySeed += 1
+        }
     }
 }
 
@@ -119,24 +157,31 @@ private struct AdMobBannerRepresentable: UIViewRepresentable {
     let adSize: AdSize
     let adUnitIdentifier: String
     let rootViewController: UIViewController?
+    let retrySeed: Int
     let onLoaded: () -> Void
     let onFailed: () -> Void
 
     func makeUIView(context: Context) -> BannerView {
         let banner = BannerView(adSize: adSize)
+        banner.delegate = context.coordinator
+        guard MonetizationConfig.isValidAdUnitIdentifier(adUnitIdentifier), let rootViewController else {
+            Task { @MainActor in onFailed() }
+            return banner
+        }
         banner.adUnitID = adUnitIdentifier
         banner.rootViewController = rootViewController
-        banner.delegate = context.coordinator
-        if rootViewController == nil {
-            Task { @MainActor in onFailed() }
-        } else {
-            banner.load(AdMobBannerRepresentable.nonPersonalizedRequest())
-        }
+        #if DEBUG
+        print("AdMob banner mounting. retrySeed=\(retrySeed) testAds=\(MonetizationConfig.useTestAds)")
+        #endif
+        banner.load(AdMobBannerRepresentable.nonPersonalizedRequest())
         return banner
     }
 
     func updateUIView(_ uiView: BannerView, context: Context) {
         uiView.rootViewController = rootViewController
+        if MonetizationConfig.isValidAdUnitIdentifier(adUnitIdentifier), uiView.adUnitID != adUnitIdentifier {
+            uiView.adUnitID = adUnitIdentifier
+        }
         if uiView.adSize.size != adSize.size {
             uiView.adSize = adSize
         }

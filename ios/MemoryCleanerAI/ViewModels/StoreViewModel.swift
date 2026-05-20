@@ -12,6 +12,7 @@ final class StoreViewModel {
     var isRestoring: Bool = false
     var accessLevel: AdFreeAccessLevel = .free
     var alert: StoreAlert?
+    private(set) var hasLoadedCustomerInfo: Bool = false
     private var didLoadOfferings: Bool = false
     private var lastRefreshDate: Date?
 
@@ -35,6 +36,7 @@ final class StoreViewModel {
         RevenueCatConfigurationService.configure()
         guard RevenueCatConfigurationService.isConfigured else {
             accessLevel = .free
+            hasLoadedCustomerInfo = true
             return
         }
         Task { await listenForCustomerInfoUpdates() }
@@ -133,8 +135,13 @@ final class StoreViewModel {
         do {
             let info = try await Purchases.shared.customerInfo()
             updateAccessLevel(from: info)
+            hasLoadedCustomerInfo = true
         } catch {
             accessLevel = .free
+            hasLoadedCustomerInfo = true
+            #if DEBUG
+            print("RevenueCat customer info unavailable; treating user as free for this session: \(error.localizedDescription)")
+            #endif
         }
     }
 
@@ -155,6 +162,7 @@ final class StoreViewModel {
         RevenueCatConfigurationService.configure()
         guard RevenueCatConfigurationService.isConfigured else {
             accessLevel = .free
+            hasLoadedCustomerInfo = true
             if shouldAlertOnFailure {
                 alert = StoreAlert(
                     title: "Store Unavailable",
@@ -173,6 +181,7 @@ final class StoreViewModel {
     }
 
     private func updateAccessLevel(from customerInfo: CustomerInfo) {
+        hasLoadedCustomerInfo = true
         guard customerInfo.entitlements[MonetizationConfig.entitlementIdentifier]?.isActive == true else {
             accessLevel = .free
             return

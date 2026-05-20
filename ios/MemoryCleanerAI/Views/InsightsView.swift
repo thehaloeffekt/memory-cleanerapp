@@ -14,7 +14,6 @@ struct InsightsView: View {
                 storageOverviewHeroCard
                 mediaBreakdownSection
                 cleanupOpportunityCard
-                AdMobBannerPlacementView(store: store, placement: .insights)
                 supportingInsightCards
             }
             .padding(.horizontal, horizontalPadding)

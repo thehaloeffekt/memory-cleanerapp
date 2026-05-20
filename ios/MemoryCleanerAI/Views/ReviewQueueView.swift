@@ -29,10 +29,6 @@ struct ReviewQueueView: View {
                             .contentReveal(delay: min(0.16, Double(index) * 0.026))
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
 
-                            if shouldShowReviewAd(after: index) {
-                                AdMobBannerPlacementView(store: store, placement: .review)
-                                    .contentReveal(delay: min(0.18, Double(index) * 0.026 + 0.02))
-                            }
                         }
                     }
 
@@ -175,10 +171,6 @@ struct ReviewQueueView: View {
             guard let featuredID else { return true }
             return cluster.id != featuredID
         }
-    }
-
-    private func shouldShowReviewAd(after index: Int) -> Bool {
-        !viewModel.isScanning && index == min(1, max(categoryClusters.count - 1, 0))
     }
 
     private var bestNextCluster: CleanerCluster? {

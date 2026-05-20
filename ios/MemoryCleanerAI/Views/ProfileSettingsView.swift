@@ -20,7 +20,6 @@ struct ProfileSettingsView: View {
                 privacyCenterSection
                 supportSection
                 dataControlsSection
-                AdMobBannerPlacementView(store: store, placement: .profile)
             }
             .padding(.horizontal, horizontalPadding)
             .padding(.top, 10)
@@ -306,7 +305,6 @@ struct ProfileSettingsView: View {
         }
         .padding(18)
         .memoryCard(cornerRadius: 30)
-        .task { await adConsent.prepareForAds() }
     }
 
     private var supportSection: some View {
