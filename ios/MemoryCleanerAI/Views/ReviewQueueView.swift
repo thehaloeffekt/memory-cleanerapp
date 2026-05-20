@@ -410,7 +410,7 @@ private struct ReviewCategoryCard: View {
                         SymbolPreviewTile(symbolName: index == 0 ? "person.2.fill" : "person.crop.circle.fill", size: previewTileSize)
                     }
                 }
-            case .videos, .compressedVideos:
+            case .videos, .screenRecordings, .proResVideos, .allVideos, .compressedVideos:
                 ForEach(videoPreviewItems.prefix(previewLimit), id: \.id) { video in
                     AssetPreviewTile(
                         assetIdentifier: video.assetIdentifier,
@@ -501,12 +501,28 @@ private struct ReviewCategoryCard: View {
             "Exact Duplicates"
         case .similar:
             "Similar Shots"
+        case .selfies:
+            "Selfies"
+        case .livePhotos:
+            "Live Photos"
+        case .screenRecordings:
+            "Screen Recordings"
+        case .bursts:
+            "Bursts"
         case .screenshots:
             "Screenshot Pileup"
+        case .animated:
+            "Animated"
+        case .rawPhotos:
+            "RAW Photos"
         case .blurry:
             "Blurry Photos"
         case .videos:
             "Large Videos"
+        case .proResVideos:
+            "ProRes Videos"
+        case .allVideos:
+            "All Videos"
         case .compressedVideos:
             "Compressed by App"
         case .contacts:
@@ -520,12 +536,28 @@ private struct ReviewCategoryCard: View {
             "Identical copies — safest to clean"
         case .similar:
             "Keep the best shot from each moment"
+        case .selfies:
+            "Selfies ready for manual selection"
+        case .livePhotos:
+            "Live Photos can use extra storage"
+        case .screenRecordings:
+            "Recordings ready for manual review"
+        case .bursts:
+            "Burst frames to inspect one by one"
         case .screenshots:
             "Receipts, confirmations & old captures"
+        case .animated:
+            "Animated images ready to review"
+        case .rawPhotos:
+            "Large RAW originals to inspect"
         case .blurry:
             "Low-focus photos likely safe to review"
         case .videos:
             "Biggest storage savings opportunity"
+        case .proResVideos:
+            "High-quality ProRes clips to review"
+        case .allVideos:
+            "Browse every video manually"
         case .compressedVideos:
             "Review videos compressed by Memory Cleaner AI"
         case .contacts:
@@ -539,12 +571,28 @@ private struct ReviewCategoryCard: View {
             "doc.on.doc.fill"
         case .similar:
             "square.stack.3d.up.fill"
+        case .selfies:
+            "person.crop.square.fill"
+        case .livePhotos:
+            "livephoto"
+        case .screenRecordings:
+            "record.circle.fill"
+        case .bursts:
+            "square.stack.3d.up.fill"
         case .screenshots:
             "iphone.gen3"
+        case .animated:
+            "sparkles.rectangle.stack.fill"
+        case .rawPhotos:
+            "camera.aperture"
         case .blurry:
             "camera.filters"
         case .videos:
             "play.rectangle.fill"
+        case .proResVideos:
+            "film.stack.fill"
+        case .allVideos:
+            "video.fill"
         case .compressedVideos:
             "arrow.down.forward.video.fill"
         case .contacts:
@@ -568,6 +616,12 @@ private struct ReviewCategoryCard: View {
                 cluster.reclaimableMB.storageFormatted,
                 "\(confidenceText) likely extra"
             ]
+        case .selfies, .livePhotos, .bursts, .animated, .rawPhotos:
+            return [
+                "\(cluster.itemCount.compactCountFormatted) photos",
+                cluster.reclaimableMB.storageFormatted,
+                "Manual Review"
+            ]
         case .screenshots:
             return [
                 "\(cluster.itemCount.compactCountFormatted) screenshots",
@@ -580,7 +634,7 @@ private struct ReviewCategoryCard: View {
                 cluster.reclaimableMB.storageFormatted,
                 "\(confidenceText) blurry"
             ]
-        case .videos:
+        case .videos, .screenRecordings, .proResVideos, .allVideos:
             return [
                 "\(videoCount.compactCountFormatted) videos",
                 videoSavingsText,

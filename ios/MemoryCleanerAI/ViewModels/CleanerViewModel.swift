@@ -512,11 +512,11 @@ final class CleanerViewModel {
             contactResult = ContactScanResult(summary: .empty, groups: [])
         }
 
-        let videoCluster = VideoLibraryService.makeCluster(from: videoResult, access: access)
+        let videoClusters = VideoLibraryService.makeReviewClusters(from: videoResult, access: access)
         let contactCluster = ContactCleanupService.makeCluster(from: contactResult, access: contactAccess)
         let previousScanTotal = currentReclaimableMB
         snapshot = photoResult.snapshot
-        clusters = Self.validReviewClusters(from: Self.deduplicatedReviewClusters(photoResult.clusters.filter { $0.kind != .contacts && $0.kind != .videos && $0.kind != .compressedVideos } + [videoCluster, contactCluster]))
+        clusters = Self.validReviewClusters(from: Self.deduplicatedReviewClusters(photoResult.clusters.filter { $0.kind != .contacts && !$0.kind.isVideoReview } + videoClusters + [contactCluster]))
         reviewSkipSummary = MediaReviewSkipSummary(unavailablePhotoCount: photoResult.skippedUnavailableCount, unavailableVideoCount: videoResult.skippedUnavailableCount)
         previousReclaimableMB = previousScanTotal
         if !isAutomaticRefresh {
@@ -759,7 +759,7 @@ final class CleanerViewModel {
                     emptyContactCount: 0,
                     cleanupActionCount: summary.itemCount
                 ) : .empty,
-                videoSummary: kind == .videos ? VideoScanSummary(
+                videoSummary: kind.isVideoReview ? VideoScanSummary(
                     videosScanned: summary.itemCount,
                     largeVideosFound: summary.itemCount,
                     selectedForCompressionCount: 0,
@@ -826,7 +826,7 @@ final class CleanerViewModel {
     private static func removingMediaAssets(_ assetIdentifiers: Set<String>, from cluster: CleanerCluster) -> CleanerCluster? {
         guard !assetIdentifiers.isEmpty else { return cluster }
         switch cluster.kind {
-        case .duplicates, .similar, .screenshots, .blurry:
+        case .duplicates, .similar, .selfies, .livePhotos, .bursts, .screenshots, .animated, .rawPhotos, .blurry:
             let filteredGroups = cluster.photoGroups.compactMap { group -> CleanerPhotoGroup? in
                 let remainingTiles = group.tiles.filter { tile in
                     guard let assetIdentifier = tile.assetIdentifier else { return true }
@@ -851,7 +851,7 @@ final class CleanerViewModel {
             }
             guard !filteredGroups.isEmpty else { return nil }
             return photoCluster(cluster, groups: filteredGroups)
-        case .videos, .compressedVideos:
+        case .videos, .screenRecordings, .proResVideos, .allVideos, .compressedVideos:
             let filteredGroups = cluster.videoGroups.compactMap { group -> VideoCleanupGroup? in
                 let remainingVideos = group.videos.filter { !assetIdentifiers.contains($0.assetIdentifier) }
                 guard !remainingVideos.isEmpty else { return nil }
@@ -927,7 +927,7 @@ final class CleanerViewModel {
             }
             guard !validGroups.isEmpty else { return nil }
             return photoCluster(cluster, groups: validGroups)
-        case .screenshots, .blurry:
+        case .selfies, .livePhotos, .bursts, .screenshots, .animated, .rawPhotos, .blurry:
             let validGroups = cluster.photoGroups.compactMap { group -> CleanerPhotoGroup? in
                 let uniqueTiles = uniquePhotoTiles(group.tiles).filter { $0.assetIdentifier != nil }
                 guard !uniqueTiles.isEmpty else { return nil }
@@ -943,7 +943,7 @@ final class CleanerViewModel {
             }
             guard !validGroups.isEmpty else { return nil }
             return photoCluster(cluster, groups: validGroups)
-        case .videos, .compressedVideos:
+        case .videos, .screenRecordings, .proResVideos, .allVideos, .compressedVideos:
             let validGroups = cluster.videoGroups.compactMap { group -> VideoCleanupGroup? in
                 var seen = Set<String>()
                 let videos = group.videos.filter { video in
@@ -1069,12 +1069,28 @@ final class CleanerViewModel {
             return "exact_duplicates"
         case .similar:
             return "similar_shots"
+        case .selfies:
+            return "selfies_review"
+        case .livePhotos:
+            return "live_photos_review"
+        case .screenRecordings:
+            return "screen_recordings_review"
+        case .bursts:
+            return "bursts_review"
         case .screenshots:
             return "screenshot_pileup"
+        case .animated:
+            return "animated_review"
+        case .rawPhotos:
+            return "raw_photos_review"
         case .blurry:
             return "blurry_photos"
         case .videos:
             return "large_videos"
+        case .proResVideos:
+            return "prores_videos_review"
+        case .allVideos:
+            return "all_videos_review"
         case .compressedVideos:
             return "compressed_by_app"
         case .contacts:

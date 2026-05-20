@@ -61,6 +61,52 @@ nonisolated enum VideoLibraryService {
         return MediaReviewValidationService.reviewableVideoIdentifiers(from: identifiers)
     }
 
+    static func makeReviewClusters(from result: VideoScanResult, access: PhotoLibraryAccess) -> [CleanerCluster] {
+        let largeVideosCluster = makeCluster(from: result, access: access)
+        guard access.canRead else { return [largeVideosCluster] }
+        let allVideoGroups = groups(matching: ["all-videos-full-review"], in: result.groups)
+        let screenRecordingGroups = groups(matching: ["screen-recordings-review"], in: result.groups)
+        let proResGroups = groups(matching: ["prores-videos-review"], in: result.groups)
+        var clusters = [largeVideosCluster]
+        if let screenRecordingsCluster = makeVideoCluster(
+            id: "screen-recordings-review",
+            kind: .screenRecordings,
+            title: "Screen Recordings",
+            emptySubtitle: "No screen recordings found",
+            populatedSubtitle: "Screen recordings ready for manual review",
+            groups: screenRecordingGroups,
+            confidence: 0.90,
+            fallbackSymbols: ["record.circle", "video", "checkmark.seal"]
+        ) {
+            clusters.append(screenRecordingsCluster)
+        }
+        if let proResCluster = makeVideoCluster(
+            id: "prores-videos-review",
+            kind: .proResVideos,
+            title: "ProRes Videos",
+            emptySubtitle: "No ProRes videos found",
+            populatedSubtitle: "High-quality ProRes videos ready for manual review",
+            groups: proResGroups,
+            confidence: 0.92,
+            fallbackSymbols: ["film.stack", "video", "checkmark.seal"]
+        ) {
+            clusters.append(proResCluster)
+        }
+        if let allVideosCluster = makeVideoCluster(
+            id: "all-videos-review",
+            kind: .allVideos,
+            title: "All Videos",
+            emptySubtitle: "No videos found",
+            populatedSubtitle: "Every accessible video ready for manual review",
+            groups: allVideoGroups,
+            confidence: 0.86,
+            fallbackSymbols: ["play.rectangle", "video", "checkmark.seal"]
+        ) {
+            clusters.append(allVideosCluster)
+        }
+        return clusters
+    }
+
     static func makeCluster(from result: VideoScanResult, access: PhotoLibraryAccess) -> CleanerCluster {
         guard access.canRead else {
             return CleanerCluster(
@@ -77,7 +123,11 @@ nonisolated enum VideoLibraryService {
             )
         }
 
-        let previewTiles = Array(result.groups.flatMap { group in
+        let largeVideoGroups = result.groups.filter { group in
+            !group.id.hasPrefix("all-videos-full-review") && !group.id.hasPrefix("screen-recordings-review") && !group.id.hasPrefix("prores-videos-review")
+        }
+
+        let previewTiles = Array(largeVideoGroups.flatMap { group in
             group.videos.prefix(2).map { video in
                 PhotoTile(
                     id: video.id,
@@ -103,13 +153,13 @@ nonisolated enum VideoLibraryService {
             id: "heavy-videos",
             kind: .videos,
             title: "Large videos",
-            subtitle: result.groups.isEmpty ? "No available videos found" : "\(result.summary.videosScanned) accessible videos ready for full review",
-            itemCount: result.summary.videosScanned,
-            reclaimableMB: result.summary.estimatedSavingsMB,
-            confidence: result.groups.isEmpty ? 0 : 0.89,
+            subtitle: largeVideoGroups.isEmpty ? "No large videos found" : "\(largeVideoGroups.flatMap(\.videos).count) videos ready for manual review",
+            itemCount: largeVideoGroups.flatMap(\.videos).count,
+            reclaimableMB: largeVideoGroups.flatMap(\.videos).reduce(0) { $0 + $1.balancedSavingsMB },
+            confidence: largeVideoGroups.isEmpty ? 0 : 0.89,
             tiles: previewTiles.isEmpty ? PhotoTile.makeSet(prefix: "video-empty", symbols: ["video.fill", "checkmark.seal.fill", "sparkles"], keeperIndex: 1) : previewTiles,
-            videoGroups: result.groups,
-            videoSummary: result.summary
+            videoGroups: largeVideoGroups,
+            videoSummary: makeSummary(from: largeVideoGroups.flatMap(\.videos))
         )
     }
 
@@ -135,23 +185,52 @@ nonisolated enum VideoLibraryService {
         }
         guard !allInfos.isEmpty else { return [] }
 
-        let largestVideos = Array(allInfos.sorted { $0.estimatedSizeMB > $1.estimatedSizeMB }.prefix(120))
+        let largestVideos = Array(allInfos.filter(\.isCleanupWorthy).sorted { $0.estimatedSizeMB > $1.estimatedSizeMB }.prefix(120))
         let longestVideos = Array(allInfos.filter { $0.durationSeconds >= 60 }.sorted { $0.durationSeconds > $1.durationSeconds }.prefix(120))
         let screenRecordings = allInfos.filter(\.isScreenRecording).sorted { $0.estimatedSizeMB > $1.estimatedSizeMB }
+        let proResVideos = allInfos.filter(\.isProResVideo).sorted { $0.estimatedSizeMB > $1.estimatedSizeMB }
         let fourKVideos = allInfos.filter(\.is4K).sorted { $0.estimatedSizeMB > $1.estimatedSizeMB }
         let compressibleVideos = allInfos.filter(\.isCompressible).sorted { $0.estimatedSavingsMB > $1.estimatedSavingsMB }
-        let recentLargeVideos = allInfos.filter(\.isRecentlyCreated).sorted { $0.creationTime > $1.creationTime }
-        let olderLargeVideos = allInfos.filter { !$0.isRecentlyCreated }.sorted { $0.estimatedSizeMB > $1.estimatedSizeMB }
+        let recentLargeVideos = allInfos.filter { $0.isRecentlyCreated && $0.isCleanupWorthy }.sorted { $0.creationTime > $1.creationTime }
+        let olderLargeVideos = allInfos.filter { !$0.isRecentlyCreated && $0.isCleanupWorthy }.sorted { $0.estimatedSizeMB > $1.estimatedSizeMB }
 
         var groups: [VideoCleanupGroup] = []
+        appendChunkedGroups(
+            to: &groups,
+            infos: allInfos.sorted { $0.estimatedSizeMB > $1.estimatedSizeMB },
+            idPrefix: "all-videos-full-review",
+            title: "All Videos",
+            subtitle: "Every accessible video, sorted by storage impact",
+            suggestedAction: "Manual Review",
+            confidence: 0.86
+        )
+        appendChunkedGroups(
+            to: &groups,
+            infos: screenRecordings,
+            idPrefix: "screen-recordings-review",
+            title: "Screen Recordings",
+            subtitle: "Screen recordings ready for manual review",
+            suggestedAction: "Review screen recording",
+            confidence: 0.90
+        )
+        appendChunkedGroups(
+            to: &groups,
+            infos: proResVideos,
+            idPrefix: "prores-videos-review",
+            title: "ProRes Videos",
+            subtitle: "Large high-quality ProRes files ready for manual review",
+            suggestedAction: "Review ProRes video",
+            confidence: 0.92
+        )
+
         var consumedInPrimarySections = Set<String>()
 
         appendGroup(
             to: &groups,
             infos: largestVideos,
-            id: "all-videos-largest-first",
-            title: "All Videos",
-            subtitle: "Every accessible video, sorted by storage impact",
+            id: "largest-videos",
+            title: "Largest Videos",
+            subtitle: "Videos taking the most storage",
             suggestedAction: "Review before cleanup",
             confidence: 0.93,
             consumed: &consumedInPrimarySections
@@ -232,6 +311,89 @@ nonisolated enum VideoLibraryService {
         return groups
     }
 
+    private static func groups(matching idPrefixes: Set<String>, in groups: [VideoCleanupGroup]) -> [VideoCleanupGroup] {
+        groups.filter { group in
+            idPrefixes.contains { prefix in group.id.hasPrefix(prefix) }
+        }
+    }
+
+    private static func makeVideoCluster(
+        id: String,
+        kind: ClusterKind,
+        title: String,
+        emptySubtitle: String,
+        populatedSubtitle: String,
+        groups: [VideoCleanupGroup],
+        confidence: Double,
+        fallbackSymbols: [String]
+    ) -> CleanerCluster? {
+        guard !groups.isEmpty else { return nil }
+        let uniqueVideos = uniqueVideoItems(groups.flatMap(\.videos))
+        guard !uniqueVideos.isEmpty else { return nil }
+        let previewTiles = Array(uniqueVideos.prefix(5).map { video in
+            PhotoTile(
+                id: video.id,
+                symbolName: kind == .screenRecordings ? "record.circle.fill" : "play.rectangle.fill",
+                qualityScore: video.isFavorite ? 100 : 76,
+                isKeeper: !video.isSelectedByDefault,
+                assetIdentifier: video.assetIdentifier,
+                estimatedSizeMB: video.balancedSavingsMB,
+                isFavorite: video.isFavorite,
+                isScreenshot: false,
+                isEdited: video.badges.contains("Edited"),
+                isLowerQuality: false,
+                primaryBadge: video.cleanupAction,
+                creationTime: video.creationTime,
+                hasLocation: video.hasLocation,
+                locationLatitude: video.locationLatitude,
+                locationLongitude: video.locationLongitude
+            )
+        })
+        let summary = makeSummary(from: uniqueVideos)
+        return CleanerCluster(
+            id: id,
+            kind: kind,
+            title: title,
+            subtitle: uniqueVideos.isEmpty ? emptySubtitle : "\(uniqueVideos.count) \(populatedSubtitle)",
+            itemCount: uniqueVideos.count,
+            reclaimableMB: summary.estimatedSavingsMB,
+            confidence: confidence,
+            tiles: previewTiles.isEmpty ? PhotoTile.makeSet(prefix: id, symbols: fallbackSymbols, keeperIndex: min(2, fallbackSymbols.count - 1)) : previewTiles,
+            videoGroups: groups,
+            videoSummary: summary
+        )
+    }
+
+    private static func appendChunkedGroups(
+        to groups: inout [VideoCleanupGroup],
+        infos: [VideoAssetInfo],
+        idPrefix: String,
+        title: String,
+        subtitle: String,
+        suggestedAction: String,
+        confidence: Double
+    ) {
+        let uniqueInfos = uniqueVideos(from: infos)
+        guard !uniqueInfos.isEmpty else { return }
+        let chunkSize = 60
+        for chunkIndex in stride(from: 0, to: uniqueInfos.count, by: chunkSize) {
+            let chunk = Array(uniqueInfos[chunkIndex..<min(chunkIndex + chunkSize, uniqueInfos.count)])
+            let videos = chunk.map { makeVideoItem(from: $0, suggestedAction: suggestedAction) }
+            guard !videos.isEmpty else { continue }
+            let rangeText = uniqueInfos.count > chunkSize ? " • Videos \(chunkIndex + 1)-\(chunkIndex + videos.count)" : ""
+            groups.append(
+                VideoCleanupGroup(
+                    id: "\(idPrefix)-\(chunkIndex / chunkSize)",
+                    title: title,
+                    subtitle: subtitle + rangeText,
+                    videos: videos,
+                    suggestedAction: suggestedAction,
+                    confidence: confidence
+                )
+            )
+        }
+    }
+
     private static func appendGroup(
         to groups: inout [VideoCleanupGroup],
         infos: [VideoAssetInfo],
@@ -297,15 +459,20 @@ nonisolated enum VideoLibraryService {
     private static func makeSummary(from infos: [VideoAssetInfo], groups: [VideoCleanupGroup]) -> VideoScanSummary {
         let groupedVideoIDs = Set(groups.flatMap { group in group.videos.map(\.assetIdentifier) })
         let uniqueVideos = uniqueVideos(from: infos).filter { groupedVideoIDs.contains($0.localIdentifier) }
-        let reviewableVideos = uniqueVideos.filter { !$0.isFavorite && actionLabel(for: $0, fallback: "Manual Review") != "Already Optimized" }
-        let originalStorage = reviewableVideos.reduce(0) { $0 + $1.estimatedSizeMB }
-        let afterCompression = reviewableVideos.reduce(0) { $0 + $1.estimatedCompressedSizeMB(for: .balanced) }
+        return makeSummary(from: uniqueVideos)
+    }
+
+    private static func makeSummary(from videos: [VideoCleanupItem]) -> VideoScanSummary {
+        let uniqueVideos = uniqueVideoItems(videos)
+        let reviewableVideos = uniqueVideos.filter { !$0.isFavorite && $0.cleanupAction != "Already Optimized" }
+        let originalStorage = reviewableVideos.reduce(0) { $0 + $1.originalSizeMB }
+        let afterCompression = reviewableVideos.reduce(0) { $0 + $1.balancedCompressedSizeMB }
         let savings = max(0, originalStorage - afterCompression)
         let reduction = originalStorage > 0 ? Double(savings) / Double(originalStorage) : 0
 
         return VideoScanSummary(
-            videosScanned: infos.count,
-            largeVideosFound: uniqueVideos.filter(\.isCleanupWorthy).count,
+            videosScanned: uniqueVideos.count,
+            largeVideosFound: uniqueVideos.count,
             selectedForCompressionCount: 0,
             selectedForDeletionCount: 0,
             originalStorageMB: originalStorage,
@@ -313,6 +480,37 @@ nonisolated enum VideoLibraryService {
             estimatedSavingsMB: savings,
             estimatedReductionPercent: reduction
         )
+    }
+
+    private static func makeSummary(from infos: [VideoAssetInfo]) -> VideoScanSummary {
+        let uniqueInfos = uniqueVideos(from: infos)
+        let reviewableVideos = uniqueInfos.filter { !$0.isFavorite && actionLabel(for: $0, fallback: "Manual Review") != "Already Optimized" }
+        let originalStorage = reviewableVideos.reduce(0) { $0 + $1.estimatedSizeMB }
+        let afterCompression = reviewableVideos.reduce(0) { $0 + $1.estimatedCompressedSizeMB(for: .balanced) }
+        let savings = max(0, originalStorage - afterCompression)
+        let reduction = originalStorage > 0 ? Double(savings) / Double(originalStorage) : 0
+
+        return VideoScanSummary(
+            videosScanned: uniqueInfos.count,
+            largeVideosFound: uniqueInfos.filter(\.isCleanupWorthy).count,
+            selectedForCompressionCount: 0,
+            selectedForDeletionCount: 0,
+            originalStorageMB: originalStorage,
+            estimatedStorageAfterCompressionMB: afterCompression,
+            estimatedSavingsMB: savings,
+            estimatedReductionPercent: reduction
+        )
+    }
+
+    private static func uniqueVideoItems(_ videos: [VideoCleanupItem]) -> [VideoCleanupItem] {
+        var seen = Set<String>()
+        var output: [VideoCleanupItem] = []
+        output.reserveCapacity(videos.count)
+        for video in videos where !seen.contains(video.assetIdentifier) {
+            seen.insert(video.assetIdentifier)
+            output.append(video)
+        }
+        return output
     }
 
     private static func uniqueVideos(from infos: [VideoAssetInfo]) -> [VideoAssetInfo] {
@@ -340,6 +538,7 @@ nonisolated enum VideoLibraryService {
         var output: [String] = []
         if info.isFavorite { output.append("Favorite — Keep") }
         if info.isScreenRecording { output.append("Screen Recording") }
+        if info.isProResVideo { output.append("ProRes") }
         if info.is4K { output.append("4K Video") }
         if info.isSlowMotion { output.append("Slow Motion") }
         if info.isCinematic { output.append("Cinematic") }
@@ -419,6 +618,7 @@ nonisolated private struct VideoAssetInfo: Hashable, Sendable {
     let locationLatitude: Double?
     let locationLongitude: Double?
     let fileTypeLabel: String
+    let isProResVideo: Bool
 
     init(asset: PHAsset, sourceIndex: Int) {
         let creationDate = asset.creationDate ?? .distantPast
@@ -436,6 +636,7 @@ nonisolated private struct VideoAssetInfo: Hashable, Sendable {
         self.locationLatitude = asset.location?.coordinate.latitude
         self.locationLongitude = asset.location?.coordinate.longitude
         self.fileTypeLabel = Self.fileTypeLabel(for: asset)
+        self.isProResVideo = Self.isProResVideo(asset)
     }
 
     var estimatedSizeMB: Int {
@@ -500,6 +701,7 @@ nonisolated private struct VideoAssetInfo: Hashable, Sendable {
 
     var displayTitle: String {
         if isScreenRecording { return "Screen Recording" }
+        if isProResVideo { return "ProRes Video" }
         if is4K { return "4K Video" }
         if isSlowMotion { return "Slow-Mo Video" }
         if isCinematic { return "Cinematic Video" }
@@ -560,9 +762,18 @@ nonisolated private struct VideoAssetInfo: Hashable, Sendable {
         PHAssetMediaSubtype(rawValue: mediaSubtypesRawValue)
     }
 
+    private static func isProResVideo(_ asset: PHAsset) -> Bool {
+        PHAssetResource.assetResources(for: asset).contains { resource in
+            let filename = resource.originalFilename.lowercased()
+            let typeIdentifier = resource.uniformTypeIdentifier.lowercased()
+            return filename.contains("prores") || typeIdentifier.contains("prores") || typeIdentifier.contains("apple-pro-res")
+        }
+    }
+
     private static func fileTypeLabel(for asset: PHAsset) -> String {
         let resources = PHAssetResource.assetResources(for: asset)
         guard let resource = resources.first(where: { $0.type == .video || $0.type == .fullSizeVideo }) ?? resources.first else { return "Not available" }
+        if isProResVideo(asset) { return "ProRes" }
         let filenameExtension = (resource.originalFilename as NSString).pathExtension.uppercased()
         if !filenameExtension.isEmpty { return filenameExtension }
         if resource.uniformTypeIdentifier.localizedCaseInsensitiveContains("quicktime") { return "MOV" }

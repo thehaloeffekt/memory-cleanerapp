@@ -156,6 +156,12 @@ struct CleanerClusterCardView: View, Equatable {
                 CardMetric(label: "Storage to free", value: cluster.reclaimableMB.storageFormatted, detail: nil),
                 CardMetric(label: "Review confidence", value: percentText, detail: "likely extra similar photos to review")
             ]
+        case .selfies, .livePhotos, .bursts, .animated, .rawPhotos:
+            [
+                CardMetric(label: "Items ready to review", value: cluster.itemCount.compactCountFormatted, detail: nil),
+                CardMetric(label: "Potential space", value: cluster.reclaimableMB.storageFormatted, detail: nil),
+                CardMetric(label: "Selection mode", value: "Manual", detail: "nothing is selected automatically")
+            ]
         case .screenshots:
             [
                 CardMetric(label: "Screenshots found", value: cluster.itemCount.compactCountFormatted, detail: nil),
@@ -168,9 +174,9 @@ struct CleanerClusterCardView: View, Equatable {
                 CardMetric(label: "Storage to free", value: cluster.reclaimableMB.storageFormatted, detail: nil),
                 CardMetric(label: "Review confidence", value: percentText, detail: "likely blurry photos with low quality")
             ]
-        case .videos:
+        case .videos, .screenRecordings, .proResVideos, .allVideos:
             [
-                CardMetric(label: "Large videos found", value: videoCountText, detail: nil),
+                CardMetric(label: cluster.kind == .videos ? "Large videos found" : "Videos ready to review", value: videoCountText, detail: nil),
                 CardMetric(label: "Estimated savings", value: videoSavingsText, detail: nil),
                 CardMetric(label: "Compression savings", value: videoReductionText, detail: "estimated size reduction after compression")
             ]
@@ -234,12 +240,28 @@ struct CleanerClusterCardView: View, Equatable {
             "Exact Duplicates"
         case .similar:
             "Similar Shots"
+        case .selfies:
+            "Selfies"
+        case .livePhotos:
+            "Live Photos"
+        case .screenRecordings:
+            "Screen Recordings"
+        case .bursts:
+            "Bursts"
         case .screenshots:
             "Screenshot Pileup"
+        case .animated:
+            "Animated"
+        case .rawPhotos:
+            "RAW Photos"
         case .blurry:
             "Blurry Photos"
         case .videos:
             "Large Videos"
+        case .proResVideos:
+            "ProRes Videos"
+        case .allVideos:
+            "All Videos"
         case .compressedVideos:
             "Compressed by App"
         case .contacts:
@@ -253,12 +275,28 @@ struct CleanerClusterCardView: View, Equatable {
             "doc.on.doc.fill"
         case .similar:
             "square.stack.3d.up.fill"
+        case .selfies:
+            "person.crop.square.fill"
+        case .livePhotos:
+            "livephoto"
+        case .screenRecordings:
+            "record.circle.fill"
+        case .bursts:
+            "square.stack.3d.up.fill"
         case .screenshots:
             "iphone.gen3"
+        case .animated:
+            "sparkles.rectangle.stack.fill"
+        case .rawPhotos:
+            "camera.aperture"
         case .blurry:
             "camera.filters"
         case .videos:
             "play.rectangle.fill"
+        case .proResVideos:
+            "film.stack.fill"
+        case .allVideos:
+            "video.fill"
         case .compressedVideos:
             "arrow.down.forward.video.fill"
         case .contacts:
@@ -272,11 +310,13 @@ struct CleanerClusterCardView: View, Equatable {
             AppPalette.acid
         case .similar:
             AppPalette.yellowGlow
+        case .selfies, .livePhotos, .bursts, .animated, .rawPhotos:
+            AppPalette.acid.opacity(0.82)
         case .screenshots:
             AppPalette.acid.opacity(0.74)
         case .blurry:
             AppPalette.acid.opacity(0.88)
-        case .videos:
+        case .videos, .screenRecordings, .proResVideos, .allVideos:
             AppPalette.amberShadow
         case .compressedVideos:
             AppPalette.acid

@@ -49,14 +49,14 @@ struct ReviewSheetView: View {
         let tiles = cluster.photoGroups.isEmpty ? cluster.tiles : cluster.photoGroups.flatMap(\.tiles)
         let contacts = cluster.contactGroups.flatMap(\.contacts)
         let videos = cluster.videoGroups.flatMap(\.videos)
-        let defaultTileIDs = Set(tiles.filter { !$0.isKeeper && !$0.isFavorite }.map(\.id))
+        let defaultTileIDs = cluster.kind.isManualPhotoReview ? Set<String>() : Set(tiles.filter { !$0.isKeeper && !$0.isFavorite }.map(\.id))
         let defaultContactIDs = Set<String>()
         let defaultVideoIDs = Set<String>()
         _selectedTileIDs = State(initialValue: viewModel.photoSelection(for: cluster.id, defaultIDs: defaultTileIDs))
         _selectedContactIDs = State(initialValue: viewModel.contactSelection(for: cluster.id, defaultIDs: defaultContactIDs))
         _selectedVideoIDs = State(initialValue: viewModel.videoSelection(for: cluster.id, defaultIDs: defaultVideoIDs))
-        _isPhotoGridPreparing = State(initialValue: cluster.kind != .contacts && cluster.kind != .videos && cluster.kind != .compressedVideos && tiles.contains { $0.assetIdentifier != nil })
-        _isVideoSectionPreparing = State(initialValue: (cluster.kind == .videos || cluster.kind == .compressedVideos) && !videos.isEmpty)
+        _isPhotoGridPreparing = State(initialValue: cluster.kind != .contacts && !cluster.kind.isVideoReview && tiles.contains { $0.assetIdentifier != nil })
+        _isVideoSectionPreparing = State(initialValue: cluster.kind.isVideoReview && !videos.isEmpty)
         _isContactSectionPreparing = State(initialValue: cluster.kind == .contacts && !cluster.contactGroups.isEmpty)
         _activeSortOption = State(initialValue: Self.persistedSortOption(for: cluster.kind))
     }
@@ -574,6 +574,8 @@ struct ReviewSheetView: View {
             } else if hasNoRealResults {
                 emptyState
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
+            } else if cluster.kind.isManualPhotoReview {
+                manualPhotoReviewResults
             } else if cluster.photoGroups.isEmpty {
                 photoGrid
             } else {
@@ -713,6 +715,52 @@ struct ReviewSheetView: View {
         .memoryCard(cornerRadius: 30)
     }
 
+    private var manualPhotoReviewResults: some View {
+        LazyVStack(alignment: .leading, spacing: 16) {
+            manualPhotoReviewGuide
+            photoGrid
+        }
+    }
+
+    private var manualPhotoReviewGuide: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "hand.tap.fill")
+                    .font(.headline.weight(.black))
+                    .foregroundStyle(AppPalette.ink)
+                    .frame(width: 44, height: 44)
+                    .background(AppPalette.actionGradient, in: .circle)
+                    .shadow(color: AppPalette.acid.opacity(0.22), radius: 12, y: 7)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Manual photo review")
+                        .font(.headline.weight(.black))
+                        .foregroundStyle(AppPalette.primaryText)
+                    Text("Nothing is selected automatically. Scroll down, tap any item to preview it, and select only the photos you want to move to Recently Deleted.")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AppPalette.mutedText)
+                        .lineSpacing(2)
+                }
+            }
+
+            if !selectedTileIDs.isEmpty {
+                Button("Deselect All Selected Photos") {
+                    withAnimation(.snappy) {
+                        selectedTileIDs.removeAll()
+                    }
+                }
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .premiumGlassControl(cornerRadius: 22)
+                .buttonStyle(PremiumPressButtonStyle())
+            }
+        }
+        .padding(16)
+        .memoryCard(cornerRadius: 26)
+    }
+
     private var groupedResults: some View {
         LazyVStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
@@ -728,18 +776,20 @@ struct ReviewSheetView: View {
                 .premiumGlassControl(cornerRadius: 22)
                 .buttonStyle(PremiumPressButtonStyle())
 
-                Button("Select Recommended") {
-                    withAnimation(.snappy) {
-                        selectedTileIDs = recommendedDeletionIDs
+                if !cluster.kind.isManualPhotoReview {
+                    Button("Select Recommended") {
+                        withAnimation(.snappy) {
+                            selectedTileIDs = recommendedDeletionIDs
+                        }
                     }
+                    .font(.caption.weight(.black))
+                    .foregroundStyle(AppPalette.ink)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 22, style: .continuous))
+                    .shadow(color: AppPalette.acid.opacity(0.22), radius: 14, y: 8)
+                    .buttonStyle(PremiumPressButtonStyle())
                 }
-                .font(.caption.weight(.black))
-                .foregroundStyle(AppPalette.ink)
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .background(AppPalette.actionGradient, in: .rect(cornerRadius: 22, style: .continuous))
-                .shadow(color: AppPalette.acid.opacity(0.22), radius: 14, y: 8)
-                .buttonStyle(PremiumPressButtonStyle())
             }
 
             ForEach(Array(sortedPhotoGroups.enumerated()), id: \.element.id) { index, group in
@@ -1584,7 +1634,7 @@ struct ReviewSheetView: View {
     }
 
     private var isVideoCluster: Bool {
-        cluster.kind == .videos || cluster.kind == .compressedVideos
+        cluster.kind.isVideoReview
     }
 
     private var isCompressedVideoCluster: Bool {
@@ -1595,9 +1645,17 @@ struct ReviewSheetView: View {
         if isContactsCluster { return "Contacts Cleanup" }
         if isCompressedVideoCluster { return "Compressed by App" }
         if cluster.kind == .videos { return "Large Videos" }
+        if cluster.kind == .screenRecordings { return "Screen Recordings" }
+        if cluster.kind == .proResVideos { return "ProRes Videos" }
+        if cluster.kind == .allVideos { return "All Videos" }
         if cluster.kind == .similar { return "Similar Photos" }
         if cluster.kind == .duplicates { return "Exact Duplicates" }
+        if cluster.kind == .selfies { return "Selfies" }
+        if cluster.kind == .livePhotos { return "Live Photos" }
+        if cluster.kind == .bursts { return "Bursts" }
         if cluster.kind == .screenshots { return "Screenshot Pileup" }
+        if cluster.kind == .animated { return "Animated" }
+        if cluster.kind == .rawPhotos { return "RAW Photos" }
         if cluster.kind == .blurry { return "Blurry Photos" }
         return cluster.title
     }
@@ -1630,14 +1688,14 @@ struct ReviewSheetView: View {
             default:
                 guard !remainingTiles.isEmpty else { return nil }
             }
-            let keeperID = remainingTiles.contains(where: { $0.id == group.recommendedKeeperID }) ? group.recommendedKeeperID : (remainingTiles.first(where: \.isKeeper)?.id ?? remainingTiles[0].id)
+            let keeperID = cluster.kind.isManualPhotoReview ? "" : (remainingTiles.contains(where: { $0.id == group.recommendedKeeperID }) ? group.recommendedKeeperID : (remainingTiles.first(where: \.isKeeper)?.id ?? remainingTiles[0].id))
             return CleanerPhotoGroup(
                 id: group.id,
                 title: group.title,
                 subtitle: group.subtitle,
                 tiles: remainingTiles,
                 recommendedKeeperID: keeperID,
-                reclaimableMB: remainingTiles.filter { $0.id != keeperID && !$0.isFavorite }.reduce(0) { $0 + $1.estimatedSizeMB },
+                reclaimableMB: remainingTiles.filter { (cluster.kind.isManualPhotoReview || $0.id != keeperID) && !$0.isFavorite }.reduce(0) { $0 + $1.estimatedSizeMB },
                 confidence: group.confidence
             )
         }
@@ -1691,7 +1749,7 @@ struct ReviewSheetView: View {
     private var recommendedKeepCount: Int {
         let groupKeepCount = activePhotoGroups.reduce(0) { $0 + $1.recommendedKeepCount }
         if groupKeepCount > 0 { return groupKeepCount }
-        if cluster.kind == .screenshots || cluster.kind == .blurry {
+        if cluster.kind.isManualPhotoReview || cluster.kind == .blurry {
             return displayTiles.filter(\.isFavorite).count
         }
         return displayTiles.filter(\.isKeeper).count
@@ -1734,7 +1792,7 @@ struct ReviewSheetView: View {
     }
 
     private var hasNoRealResults: Bool {
-        (cluster.kind == .similar || cluster.kind == .duplicates || cluster.kind == .screenshots || cluster.kind == .blurry) && activePhotoGroups.isEmpty
+        cluster.kind.isPhotoReview && activePhotoGroups.isEmpty
     }
 
     private var allVideos: [VideoCleanupItem] {
@@ -1817,8 +1875,18 @@ struct ReviewSheetView: View {
         switch cluster.kind {
         case .duplicates:
             return "\(cluster.photoGroups.count) exact duplicate groups found. Originals are protected and exact copies are selected. Deleted items move to Apple Photos Recently Deleted."
+        case .selfies:
+            return "\(cluster.photoGroups.count) selfie sections found. Nothing is deleted automatically — choose the selfies you no longer want."
+        case .livePhotos:
+            return "\(cluster.photoGroups.count) Live Photo sections found. Review each item manually before moving anything to Recently Deleted."
+        case .bursts:
+            return "\(cluster.photoGroups.count) burst sections found. Pick only the burst frames you want to remove."
         case .screenshots:
             return "\(cluster.photoGroups.count) screenshot sections found. Old captures are selected for review and confirmed before moving to Recently Deleted."
+        case .animated:
+            return "\(cluster.photoGroups.count) animated image sections found. Manually choose what to delete."
+        case .rawPhotos:
+            return "\(cluster.photoGroups.count) RAW photo sections found. Review large originals before deleting."
         case .blurry:
             return "\(cluster.photoGroups.count) blur quality sections found. Favorites stay protected and selected items require confirmation."
         default:
@@ -1830,8 +1898,18 @@ struct ReviewSheetView: View {
         switch cluster.kind {
         case .duplicates:
             "Exact Duplicate Groups"
+        case .selfies:
+            "Selfie Sections"
+        case .livePhotos:
+            "Live Photo Sections"
+        case .bursts:
+            "Burst Sections"
         case .screenshots:
             "Screenshot Sections"
+        case .animated:
+            "Animated Sections"
+        case .rawPhotos:
+            "RAW Sections"
         case .blurry:
             "Blur Sections"
         default:
@@ -1841,8 +1919,18 @@ struct ReviewSheetView: View {
 
     private var photoReviewedMetricTitle: String {
         switch cluster.kind {
+        case .selfies:
+            "Selfies Reviewed"
+        case .livePhotos:
+            "Live Photos Reviewed"
+        case .bursts:
+            "Burst Photos Reviewed"
         case .screenshots:
             "Screenshots Reviewed"
+        case .animated:
+            "Animated Reviewed"
+        case .rawPhotos:
+            "RAW Photos Reviewed"
         case .blurry:
             "Blurry Photos Reviewed"
         default:
@@ -1852,7 +1940,7 @@ struct ReviewSheetView: View {
 
     private var photoKeepMetricTitle: String {
         switch cluster.kind {
-        case .screenshots, .blurry:
+        case .selfies, .livePhotos, .bursts, .screenshots, .animated, .rawPhotos, .blurry:
             "Favorites Protected"
         default:
             "Recommended to Keep"
@@ -1863,8 +1951,18 @@ struct ReviewSheetView: View {
         switch cluster.kind {
         case .duplicates:
             "No Exact Duplicates Found"
+        case .selfies:
+            "No Selfies Found"
+        case .livePhotos:
+            "No Live Photos Found"
+        case .bursts:
+            "No Bursts Found"
         case .screenshots:
             "No Screenshot Pileup Found"
+        case .animated:
+            "No Animated Images Found"
+        case .rawPhotos:
+            "No RAW Photos Found"
         case .blurry:
             "No Blurry Photos Found"
         default:
@@ -1876,8 +1974,18 @@ struct ReviewSheetView: View {
         switch cluster.kind {
         case .duplicates:
             "We did not find any valid duplicate photo groups available on this device."
+        case .selfies:
+            "We did not find accessible selfies available on this device to review."
+        case .livePhotos:
+            "We did not find accessible Live Photos available on this device to review."
+        case .bursts:
+            "We did not find accessible burst photos available on this device to review."
         case .screenshots:
             "We did not find accessible screenshots, receipts, or confirmations to clean up."
+        case .animated:
+            "We did not find accessible animated images available on this device to review."
+        case .rawPhotos:
+            "We did not find accessible RAW photos available on this device to review."
         case .blurry:
             "We did not find accessible low-focus images available on this device to review."
         default:
@@ -1888,6 +1996,9 @@ struct ReviewSheetView: View {
     private var videoSummarySubtitle: String {
         if !viewModel.access.canRead { return viewModel.access.displayMessage }
         if cluster.videoGroups.isEmpty { return cluster.subtitle }
+        if cluster.kind == .allVideos {
+            return "\(cluster.videoGroups.count) video sections found. Nothing is selected automatically. Scroll, tap Review, and choose only the videos you want to compress."
+        }
         return "\(cluster.videoGroups.count) sections found. Nothing is selected automatically. Review each video, check the estimated compression time, then choose what to compress."
     }
 
@@ -2381,6 +2492,7 @@ struct ReviewSheetView: View {
     }
 
     private func effectiveKeeperID(for group: CleanerPhotoGroup) -> String? {
+        if cluster.kind.isManualPhotoReview { return nil }
         if noKeeperPhotoGroupIDs.contains(group.id) { return nil }
         if let overrideID = photoKeeperOverrides[group.id], group.tiles.contains(where: { $0.id == overrideID }) {
             return overrideID
@@ -2413,7 +2525,7 @@ struct ReviewSheetView: View {
             groupTileIDs: groupTileIDs,
             isBestResult: currentKeeperID == tile.id || (group == nil && tile.isKeeper),
             isUserKept: userKeptTileIDs.contains(tile.id),
-            canMakeBestResult: group != nil && currentKeeperID != tile.id && !tile.isFavorite,
+            canMakeBestResult: group != nil && !cluster.kind.isManualPhotoReview && currentKeeperID != tile.id && !tile.isFavorite,
             wouldDeleteEveryPhotoIfBestDeleted: wouldDeleteEveryPhoto
         )
     }

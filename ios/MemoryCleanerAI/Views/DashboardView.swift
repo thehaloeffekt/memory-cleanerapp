@@ -547,12 +547,28 @@ struct DashboardView: View {
             return "Review Exact Duplicates first — this is the safest cleanup opportunity."
         case .similar:
             return "Review Similar Photos first — this has your highest potential savings."
+        case .selfies:
+            return "Review Selfies — manually choose only the selfies you no longer want."
+        case .livePhotos:
+            return "Review Live Photos — inspect space-heavy moments before deleting anything."
+        case .screenRecordings:
+            return "Review Screen Recordings — choose recordings to compress one by one."
+        case .bursts:
+            return "Review Bursts — select only the extra burst frames you do not need."
         case .screenshots:
             return "Review Screenshot Pileup first — old captures and confirmations are ready to inspect."
+        case .animated:
+            return "Review Animated images — manually pick GIFs or animated files to remove."
+        case .rawPhotos:
+            return "Review RAW Photos — inspect large originals before deleting anything."
         case .blurry:
             return "Review Blurry Photos first — low-quality shots are queued for manual approval."
         case .videos:
             return "Review Large Videos first — this is the biggest storage win available now."
+        case .proResVideos:
+            return "Review ProRes Videos — high-quality clips can hold major savings."
+        case .allVideos:
+            return "Review All Videos — scroll every video and select only what you want to compress."
         case .compressedVideos:
             return "Review Compressed by App — compare compressed copies and original video status."
         case .contacts:
@@ -787,10 +803,14 @@ struct DashboardView: View {
             safetyBoost = 1_400
         case .videos:
             safetyBoost = 1_200
+        case .screenRecordings, .proResVideos, .allVideos:
+            safetyBoost = 1_050
         case .compressedVideos:
             safetyBoost = cluster.itemCount > 0 ? 900 : 0
         case .similar:
             safetyBoost = 1_000
+        case .selfies, .livePhotos, .bursts, .animated, .rawPhotos:
+            safetyBoost = 820
         case .screenshots:
             safetyBoost = 760
         case .blurry:

@@ -54,7 +54,7 @@ nonisolated enum ReviewSortOption: String, CaseIterable, Identifiable, Sendable 
                 .sourceAccount,
                 .selectedFirst
             ]
-        case .videos, .compressedVideos:
+        case .videos, .screenRecordings, .proResVideos, .allVideos, .compressedVideos:
             return [
                 .appRecommendations,
                 .dateNewest,
@@ -69,7 +69,7 @@ nonisolated enum ReviewSortOption: String, CaseIterable, Identifiable, Sendable 
                 .selectedFirst,
                 .screenRecordingsFirst
             ]
-        case .screenshots:
+        case .selfies, .livePhotos, .bursts, .screenshots, .animated, .rawPhotos:
             return [
                 .appRecommendations,
                 .dateNewest,
