@@ -325,6 +325,7 @@ final class CleanerViewModel {
 
     func prepareForLaunch() async {
         refreshAccess()
+        loadProtectedMemoryIDs()
         loadCachedCompressedVideoRecords()
         loadCachedScanResults()
 
@@ -516,7 +517,12 @@ final class CleanerViewModel {
         let contactCluster = ContactCleanupService.makeCluster(from: contactResult, access: contactAccess)
         let previousScanTotal = currentReclaimableMB
         snapshot = photoResult.snapshot
-        clusters = Self.validReviewClusters(from: Self.deduplicatedReviewClusters(photoResult.clusters.filter { $0.kind != .contacts && !$0.kind.isVideoReview } + videoClusters + [contactCluster]))
+        let scannedClusters = photoResult.clusters.filter { $0.kind != .contacts && !$0.kind.isVideoReview } + videoClusters + [contactCluster]
+        let protectedFilteredClusters = Self.applyingProtectedMemoryRules(
+            to: Self.deduplicatedReviewClusters(scannedClusters),
+            protectedMemoryIDs: protectedMemoryIDs
+        )
+        clusters = Self.validReviewClusters(from: protectedFilteredClusters)
         reviewSkipSummary = MediaReviewSkipSummary(unavailablePhotoCount: photoResult.skippedUnavailableCount, unavailableVideoCount: videoResult.skippedUnavailableCount)
         previousReclaimableMB = previousScanTotal
         if !isAutomaticRefresh {
@@ -811,6 +817,19 @@ final class CleanerViewModel {
         UserDefaults.standard.set(data, forKey: Self.compressedVideoRecordsKey)
     }
 
+    private func loadProtectedMemoryIDs() {
+        guard let storedIDs = UserDefaults.standard.array(forKey: Self.protectedMemoryIDsKey) as? [String] else { return }
+        protectedMemoryIDs = Set(storedIDs)
+    }
+
+    private func persistProtectedMemoryIDs() {
+        UserDefaults.standard.set(Array(protectedMemoryIDs).sorted(), forKey: Self.protectedMemoryIDsKey)
+    }
+
+    private static var protectedMemoryIDsKey: String {
+        "memoryCleanerAI.protectedMemoryIDs.v1"
+    }
+
     private static var compressedVideoRecordsKey: String {
         "memoryCleanerAI.compressedVideoRecords.v1"
     }
@@ -821,6 +840,83 @@ final class CleanerViewModel {
 
     private static func cachedPreviewTiles(for kind: ClusterKind) -> [PhotoTile] {
         CleanerCluster.samples.first { $0.kind == kind }?.tiles ?? []
+    }
+
+    private static func applyingProtectedMemoryRules(to clusters: [CleanerCluster], protectedMemoryIDs: Set<String>) -> [CleanerCluster] {
+        guard !protectedMemoryIDs.isEmpty else { return clusters }
+        return clusters.compactMap { cluster in
+            applyingProtectedMemoryRules(to: cluster, protectedMemoryIDs: protectedMemoryIDs)
+        }
+    }
+
+    private static func applyingProtectedMemoryRules(to cluster: CleanerCluster, protectedMemoryIDs: Set<String>) -> CleanerCluster? {
+        if shouldHideEntireCluster(cluster.kind, protectedMemoryIDs: protectedMemoryIDs) {
+            return nil
+        }
+
+        switch cluster.kind {
+        case .duplicates, .similar, .selfies, .livePhotos, .bursts, .screenshots, .animated, .rawPhotos, .blurry:
+            let filteredGroups = cluster.photoGroups.compactMap { group -> CleanerPhotoGroup? in
+                let filteredTiles = group.tiles.filter { tile in
+                    !isProtectedByMemoryRules(tile, clusterKind: cluster.kind, groupTitle: group.title, protectedMemoryIDs: protectedMemoryIDs)
+                }
+                switch cluster.kind {
+                case .duplicates, .similar:
+                    guard filteredTiles.count >= 2 else { return nil }
+                default:
+                    guard !filteredTiles.isEmpty else { return nil }
+                }
+                let keeperID = filteredTiles.contains(where: { $0.id == group.recommendedKeeperID }) ? group.recommendedKeeperID : (filteredTiles.first(where: \.isKeeper)?.id ?? filteredTiles[0].id)
+                let reclaimableMB = filteredTiles.filter { (cluster.kind.isManualPhotoReview || $0.id != keeperID) && !$0.isFavorite }.reduce(0) { $0 + $1.estimatedSizeMB }
+                return CleanerPhotoGroup(
+                    id: group.id,
+                    title: group.title,
+                    subtitle: group.subtitle,
+                    tiles: filteredTiles,
+                    recommendedKeeperID: keeperID,
+                    reclaimableMB: reclaimableMB,
+                    confidence: group.confidence
+                )
+            }
+            guard !filteredGroups.isEmpty else { return nil }
+            return photoCluster(cluster, groups: filteredGroups)
+        case .videos, .screenRecordings, .proResVideos, .allVideos, .compressedVideos:
+            let filteredGroups = cluster.videoGroups.compactMap { group -> VideoCleanupGroup? in
+                let filteredVideos = group.videos.filter { video in
+                    !isProtectedByMemoryRules(video, clusterKind: cluster.kind, protectedMemoryIDs: protectedMemoryIDs)
+                }
+                guard !filteredVideos.isEmpty else { return nil }
+                return VideoCleanupGroup(id: group.id, title: group.title, subtitle: group.subtitle, videos: filteredVideos, suggestedAction: group.suggestedAction, confidence: group.confidence)
+            }
+            guard !filteredGroups.isEmpty else { return nil }
+            return videoCluster(cluster, groups: filteredGroups)
+        case .contacts:
+            return cluster
+        }
+    }
+
+    private static func shouldHideEntireCluster(_ kind: ClusterKind, protectedMemoryIDs: Set<String>) -> Bool {
+        if protectedMemoryIDs.contains("family"), kind == .selfies { return true }
+        if protectedMemoryIDs.contains("documents"), kind == .screenshots || kind == .screenRecordings { return true }
+        return false
+    }
+
+    private static func isProtectedByMemoryRules(_ tile: PhotoTile, clusterKind: ClusterKind, groupTitle: String, protectedMemoryIDs: Set<String>) -> Bool {
+        if tile.isFavorite || tile.isKeeper { return true }
+        if protectedMemoryIDs.contains("vacation"), tile.hasLocation { return true }
+        if protectedMemoryIDs.contains("family"), clusterKind == .selfies || tile.symbolName.localizedCaseInsensitiveContains("person") { return true }
+        if protectedMemoryIDs.contains("pets"), tile.symbolName.localizedCaseInsensitiveContains("pawprint") || groupTitle.localizedCaseInsensitiveContains("pet") || (tile.primaryBadge?.localizedCaseInsensitiveContains("pet") ?? false) { return true }
+        if protectedMemoryIDs.contains("documents"), tile.isScreenshot || groupTitle.localizedCaseInsensitiveContains("document") || (tile.primaryBadge?.localizedCaseInsensitiveContains("receipt") ?? false) || (tile.primaryBadge?.localizedCaseInsensitiveContains("confirmation") ?? false) { return true }
+        return false
+    }
+
+    private static func isProtectedByMemoryRules(_ video: VideoCleanupItem, clusterKind: ClusterKind, protectedMemoryIDs: Set<String>) -> Bool {
+        if video.isFavorite || video.isProtected { return true }
+        if protectedMemoryIDs.contains("vacation"), video.hasLocation { return true }
+        if protectedMemoryIDs.contains("documents"), clusterKind == .screenRecordings || video.badges.contains(where: { $0.localizedCaseInsensitiveContains("screen") || $0.localizedCaseInsensitiveContains("record") }) { return true }
+        if protectedMemoryIDs.contains("family"), video.displayTitle.localizedCaseInsensitiveContains("family") { return true }
+        if protectedMemoryIDs.contains("pets"), video.displayTitle.localizedCaseInsensitiveContains("pet") { return true }
+        return false
     }
 
     private static func removingMediaAssets(_ assetIdentifiers: Set<String>, from cluster: CleanerCluster) -> CleanerCluster? {
@@ -1104,6 +1200,7 @@ final class CleanerViewModel {
         } else {
             protectedMemoryIDs.insert(id)
         }
+        persistProtectedMemoryIDs()
         pulseSeed += 1
     }
 }

@@ -181,6 +181,8 @@ struct ProtectView: View {
                 .foregroundStyle(AppPalette.primaryText)
 
             ForEach(memories, id: \.id) { memory in
+                let isProtected = viewModel.protectedMemoryIDs.contains(memory.id)
+
                 Button {
                     withAnimation(.snappy) {
                         viewModel.toggleProtectedMemory(memory.id)
@@ -203,12 +205,18 @@ struct ProtectView: View {
                                 .foregroundStyle(AppPalette.mutedText)
                         }
 
-                        Spacer()
+                        Spacer(minLength: 8)
 
-                        Image(systemName: viewModel.protectedMemoryIDs.contains(memory.id) ? "checkmark.circle.fill" : "circle")
-                            .font(.title3.weight(.black))
-                            .foregroundStyle(viewModel.protectedMemoryIDs.contains(memory.id) ? AppPalette.acid : AppPalette.disabledIcon)
-                            .symbolEffect(.pulse, value: viewModel.protectedMemoryIDs.contains(memory.id))
+                        VStack(spacing: 7) {
+                            Image(systemName: isProtected ? "checkmark.circle.fill" : "circle")
+                                .font(.title3.weight(.black))
+                                .foregroundStyle(isProtected ? AppPalette.acid : AppPalette.disabledIcon)
+                                .symbolEffect(.pulse, value: isProtected)
+
+                            protectionStatePill(isProtected: isProtected)
+                        }
+                        .frame(minWidth: 92)
+                        .accessibilityLabel(isProtected ? "Protected" : "Not Protected")
                     }
                     .padding(14)
                     .premiumGlassControl(cornerRadius: 24)
@@ -218,6 +226,25 @@ struct ProtectView: View {
         }
         .padding(18)
         .memoryCard(cornerRadius: 30)
+    }
+
+    private func protectionStatePill(isProtected: Bool) -> some View {
+        Text(isProtected ? "Protected" : "Not Protected")
+            .font(.system(size: 10, weight: .black, design: .rounded))
+            .lineLimit(1)
+            .minimumScaleFactor(0.82)
+            .foregroundStyle(isProtected ? AppPalette.ink : AppPalette.primaryText)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background {
+                Capsule(style: .continuous)
+                    .fill(isProtected ? AppPalette.actionGradient : LinearGradient(colors: [AppPalette.danger, Color(red: 0.62, green: 0.06, blue: 0.04)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
+            .overlay {
+                Capsule(style: .continuous)
+                    .stroke(isProtected ? AppPalette.primaryText.opacity(0.18) : AppPalette.danger.opacity(0.42), lineWidth: 1)
+            }
+            .shadow(color: (isProtected ? AppPalette.acid : AppPalette.danger).opacity(0.22), radius: 9, y: 5)
     }
 
     private var deletionSafetyCard: some View {
