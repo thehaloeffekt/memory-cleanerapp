@@ -2,18 +2,15 @@ import SwiftUI
 
 struct ProfileSettingsView: View {
     let viewModel: CleanerViewModel
-    let purchaseManager: StoreKitPurchaseManager
 
     @State private var expandedSectionID: String? = "privacy"
     @State private var isShowingFAQ: Bool = false
-    @State private var isShowingAdFreeStore: Bool = false
 
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 18) {
                 profileHero
                 appStoreReadinessCard
-                storeKitAdFreeSection
                 helpFAQSection
                 legalSection
                 privacyCenterSection
@@ -30,15 +27,6 @@ struct ProfileSettingsView: View {
         .animation(.snappy(duration: 0.24), value: viewModel.phase)
         .fullScreenCover(isPresented: $isShowingFAQ) {
             FAQView()
-        }
-        .fullScreenCover(isPresented: $isShowingAdFreeStore) {
-            StoreKitAdFreePaywallView(purchaseManager: purchaseManager) {
-                isShowingAdFreeStore = false
-            }
-        }
-        .task {
-            await purchaseManager.refreshEntitlements()
-            await purchaseManager.loadProductsIfNeeded()
         }
     }
 
@@ -96,76 +84,6 @@ struct ProfileSettingsView: View {
             infoRow(title: "Version", value: appVersionText, systemImage: "number.circle.fill")
             infoRow(title: "Purpose", value: "Helps identify photo cleanup opportunities and review space-saving suggestions.", systemImage: "photo.on.rectangle.angled")
             infoRow(title: "Account requirement", value: "None. The app can be used without registration or login.", systemImage: "person.fill.checkmark")
-        }
-        .padding(18)
-        .memoryCard(cornerRadius: 30)
-    }
-
-    private var storeKitAdFreeSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: purchaseManager.isAdFree ? "checkmark.seal.fill" : "crown.fill")
-                    .font(.title3.weight(.black))
-                    .foregroundStyle(AppPalette.ink)
-                    .frame(width: 46, height: 46)
-                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 17, style: .continuous))
-                    .shadow(color: AppPalette.acid.opacity(0.22), radius: 14, y: 8)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Ad-Free")
-                        .font(.system(.title3, weight: .black).width(.compressed))
-                        .foregroundStyle(AppPalette.primaryText)
-                    Text(purchaseManager.statusText)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(AppPalette.mutedText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 0)
-            }
-
-            if purchaseManager.isCheckingEntitlements {
-                SecureLoadingCardView(title: "Checking Apple purchases", subtitle: "Verifying ad-free access with StoreKit")
-            }
-
-            if let statusMessage = purchaseManager.statusMessage {
-                storeKitStatusCard(statusMessage)
-            }
-
-            VStack(spacing: 10) {
-                if purchaseManager.isAdFree {
-                    infoRow(title: "Status", value: purchaseManager.entitlementSource == .lifetime ? "Lifetime unlock owned" : "Monthly subscription active", systemImage: "checkmark.circle.fill")
-                } else {
-                    infoRow(title: "Lifetime", value: "Remove ads forever • \(purchaseManager.lifetimePriceText)", systemImage: "infinity.circle.fill")
-                    infoRow(title: "Monthly", value: "Remove ads while active • \(purchaseManager.monthlyPriceText)", systemImage: "calendar.badge.clock")
-                }
-
-                Button {
-                    isShowingAdFreeStore = true
-                } label: {
-                    Label(purchaseManager.isAdFree ? "View Ad-Free Options" : "Go Ad-Free", systemImage: "apple.logo")
-                        .font(.headline.weight(.black))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 52)
-                        .foregroundStyle(AppPalette.ink)
-                        .background(AppPalette.actionGradient, in: .rect(cornerRadius: 26, style: .continuous))
-                        .shadow(color: AppPalette.acid.opacity(0.24), radius: 16, y: 8)
-                }
-                .buttonStyle(PremiumPressButtonStyle())
-
-                Button {
-                    Task { await purchaseManager.restorePurchases() }
-                } label: {
-                    Label(purchaseManager.isRestoring ? "Restoring…" : "Restore Purchases", systemImage: "arrow.clockwise.circle.fill")
-                        .font(.caption.weight(.black))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 44)
-                        .foregroundStyle(AppPalette.acid)
-                        .premiumGlassControl(cornerRadius: 22)
-                }
-                .buttonStyle(PremiumPressButtonStyle())
-                .disabled(purchaseManager.isRestoring)
-            }
         }
         .padding(18)
         .memoryCard(cornerRadius: 30)
@@ -451,30 +369,6 @@ struct ProfileSettingsView: View {
             .premiumGlassControl(cornerRadius: 22)
         }
         .buttonStyle(PremiumPressButtonStyle())
-    }
-
-    private func storeKitStatusCard(_ statusMessage: StoreKitStatusMessage) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "info.circle.fill")
-                .font(.headline.weight(.black))
-                .foregroundStyle(AppPalette.acid)
-                .frame(width: 40, height: 40)
-                .background(AppPalette.elevatedBase.opacity(0.72), in: .circle)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(statusMessage.title)
-                    .font(.headline.weight(.black))
-                    .foregroundStyle(AppPalette.primaryText)
-                Text(statusMessage.message)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(AppPalette.mutedText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .premiumGlassControl(cornerRadius: 22)
     }
 
     private func infoRow(title: String, value: String, systemImage: String) -> some View {

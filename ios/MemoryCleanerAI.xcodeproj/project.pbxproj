@@ -6,10 +6,6 @@
 	objectVersion = 77;
 	objects = {
 
-/* Begin PBXBuildFile section */
-		XX24AE8F620C1DB43CB899XX /* GoogleMobileAds in Frameworks */ = {isa = PBXBuildFile; productRef = XX8F494C59FCF7797D1C3CXX /* GoogleMobileAds */; };
-/* End PBXBuildFile section */
-
 /* Begin PBXContainerItemProxy section */
 		105FC58A2E9EAD3200EA8BCF /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -38,7 +34,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				XX24AE8F620C1DB43CB899XX /* GoogleMobileAds in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -117,7 +112,6 @@
 			);
 			name = MemoryCleanerAI;
 			packageProductDependencies = (
-				XX8F494C59FCF7797D1C3CXX /* GoogleMobileAds */,
 			);
 			productName = MemoryCleanerAI;
 			productReference = 105FC57A2E9EAD3100EA8BCF /* MemoryCleanerAI.app */;
@@ -212,7 +206,6 @@
 				105FC5922E9EAD3200EA8BCF /* MemoryCleanerAIUITests */,
 			);
 			packageReferences = (
-				XX1FE789C155F1E4C28057XX /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */,
 			);
 		};
 /* End PBXProject section */
@@ -418,11 +411,6 @@
 				INFOPLIST_KEY_CFBundleShortVersionString = "$(MARKETING_VERSION)";
 				INFOPLIST_KEY_CFBundleVersion = "$(CURRENT_PROJECT_VERSION)";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
-				INFOPLIST_KEY_GADApplicationIdentifier = "ca-app-pub-3940256099942544~1458002511";
-				INFOPLIST_KEY_ENABLE_MONETIZATION = YES;
-				INFOPLIST_KEY_ENABLE_ADMOB_TEST_ADS = YES;
-				INFOPLIST_KEY_ENABLE_LIVE_ADS = NO;
-				INFOPLIST_KEY_ENABLE_APPLE_IAP_TESTING = YES;
 				INFOPLIST_KEY_LSRequiresIPhoneOS = YES;
 				INFOPLIST_KEY_NSContactsUsageDescription = "Memory Cleaner AI scans your contacts on device to find duplicate, incomplete, and empty contact cards for review before cleanup.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Memory Cleaner AI saves compressed video copies back to your Photos library so you can find them in Apple Photos.";
@@ -471,11 +459,6 @@
 				INFOPLIST_KEY_CFBundleShortVersionString = "$(MARKETING_VERSION)";
 				INFOPLIST_KEY_CFBundleVersion = "$(CURRENT_PROJECT_VERSION)";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
-				INFOPLIST_KEY_GADApplicationIdentifier = "ca-app-pub-3940256099942544~1458002511";
-				INFOPLIST_KEY_ENABLE_MONETIZATION = YES;
-				INFOPLIST_KEY_ENABLE_ADMOB_TEST_ADS = YES;
-				INFOPLIST_KEY_ENABLE_LIVE_ADS = NO;
-				INFOPLIST_KEY_ENABLE_APPLE_IAP_TESTING = YES;
 				INFOPLIST_KEY_LSRequiresIPhoneOS = YES;
 				INFOPLIST_KEY_NSContactsUsageDescription = "Memory Cleaner AI scans your contacts on device to find duplicate, incomplete, and empty contact cards for review before cleanup.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Memory Cleaner AI saves compressed video copies back to your Photos library so you can find them in Apple Photos.";
@@ -631,24 +614,6 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		XX1FE789C155F1E4C28057XX /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/googleads/swift-package-manager-google-mobile-ads.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 13.0.0;
-			};
-		};
-/* End XCRemoteSwiftPackageReference section */
-
-/* Begin XCSwiftPackageProductDependency section */
-		XX8F494C59FCF7797D1C3CXX /* GoogleMobileAds */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = XX1FE789C155F1E4C28057XX /* XCRemoteSwiftPackageReference "swift-package-manager-google-mobile-ads" */;
-			productName = GoogleMobileAds;
-		};
-/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 105FC5722E9EAD3100EA8BCF /* Project object */;
 }

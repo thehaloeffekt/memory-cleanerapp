@@ -3,13 +3,6 @@ import UIKit
 
 struct DashboardView: View {
     let viewModel: CleanerViewModel
-    let purchaseManager: StoreKitPurchaseManager
-    let isAppFullyOpen: Bool
-    let isPaywallPresented: Bool
-    let onShowAdFree: () -> Void
-
-    @State private var isAdDelayComplete: Bool = false
-    @State private var adDelayTask: Task<Void, Never>?
 
     var body: some View {
         ScrollView {
@@ -32,11 +25,6 @@ struct DashboardView: View {
                 }
 
                 safetyCard
-
-                if shouldShowDashboardAd {
-                    dashboardAdCard
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
             }
             .padding(.horizontal, horizontalPadding)
             .padding(.top, 8)
@@ -44,16 +32,6 @@ struct DashboardView: View {
         }
         .scrollIndicators(.hidden)
         .animation(.snappy(duration: 0.28), value: viewModel.phase)
-        .animation(.snappy(duration: 0.24), value: shouldShowDashboardAd)
-        .onAppear { scheduleAdReadinessDelayIfNeeded() }
-        .onDisappear { cancelAdReadinessDelay() }
-        .onChange(of: isDashboardAdEligible) { _, isEligible in
-            if isEligible {
-                scheduleAdReadinessDelayIfNeeded()
-            } else {
-                cancelAdReadinessDelay()
-            }
-        }
     }
 
     private var heroCard: some View {
@@ -437,38 +415,6 @@ struct DashboardView: View {
         .memoryCard(cornerRadius: 30)
     }
 
-    private var dashboardAdCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 10) {
-                Text("Sponsored")
-                    .font(.caption2.weight(.black))
-                    .textCase(.uppercase)
-                    .kerning(0.9)
-                    .foregroundStyle(AppPalette.acid)
-                Spacer(minLength: 0)
-                Button(action: onShowAdFree) {
-                    Text("Go Ad-Free")
-                        .font(.caption.weight(.black))
-                        .foregroundStyle(AppPalette.ink)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(AppPalette.actionGradient, in: .capsule)
-                }
-                .buttonStyle(PremiumPressButtonStyle())
-            }
-
-            SafeAdMobBannerView()
-                .frame(maxWidth: .infinity)
-                .clipShape(.rect(cornerRadius: 22, style: .continuous))
-        }
-        .padding(14)
-        .background(AppPalette.elevatedBase.opacity(0.72), in: .rect(cornerRadius: 28, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .stroke(AppPalette.border.opacity(0.58), lineWidth: 1)
-        }
-    }
-
     private var scanProgressCard: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
@@ -604,18 +550,6 @@ struct DashboardView: View {
 
     private var horizontalPadding: CGFloat {
         UIDevice.current.userInterfaceIdiom == .pad ? 28 : 20
-    }
-
-    private var isDashboardAdEligible: Bool {
-        isAppFullyOpen &&
-        !isPaywallPresented &&
-        viewModel.selectedTab == .clean &&
-        !viewModel.isScanning &&
-        purchaseManager.canShowAds
-    }
-
-    private var shouldShowDashboardAd: Bool {
-        isDashboardAdEligible && isAdDelayComplete
     }
 
     private var buttonTitle: String {
@@ -1006,29 +940,6 @@ struct DashboardView: View {
         }
 
         return safetyBoost + (Double(cluster.reclaimableMB) * 0.35) + (Double(cluster.itemCount) * 0.8) + (cluster.confidence * 220)
-    }
-
-    private func scheduleAdReadinessDelayIfNeeded() {
-        guard isDashboardAdEligible else {
-            cancelAdReadinessDelay()
-            return
-        }
-        guard adDelayTask == nil, !isAdDelayComplete else { return }
-
-        adDelayTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled, isDashboardAdEligible else { return }
-            isAdDelayComplete = true
-            adDelayTask = nil
-        }
-    }
-
-    private func cancelAdReadinessDelay() {
-        adDelayTask?.cancel()
-        adDelayTask = nil
-        if isAdDelayComplete {
-            isAdDelayComplete = false
-        }
     }
 
     private func openRecommendedReview() {

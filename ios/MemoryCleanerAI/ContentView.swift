@@ -2,10 +2,8 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var viewModel = CleanerViewModel()
-    @State private var purchaseManager = StoreKitPurchaseManager()
     @State private var didStartLaunchFlow: Bool = false
     @State private var startupState: StartupFlowState = .splash
-    @State private var isShowingAdFreeStore: Bool = false
     @AppStorage("memoryCleanerAI.didCompletePermissionOnboarding") private var didCompletePermissionOnboarding: Bool = false
 
     var body: some View {
@@ -37,11 +35,6 @@ struct ContentView: View {
         }
         .sensoryFeedback(.success, trigger: viewModel.pulseSeed)
         .sensoryFeedback(.selection, trigger: viewModel.selectedTab)
-        .fullScreenCover(isPresented: $isShowingAdFreeStore) {
-            StoreKitAdFreePaywallView(purchaseManager: purchaseManager) {
-                isShowingAdFreeStore = false
-            }
-        }
     }
 
     private var mainAppContent: some View {
@@ -117,13 +110,7 @@ struct ContentView: View {
     private var selectedScreen: some View {
         switch viewModel.selectedTab {
         case .clean:
-            DashboardView(
-                viewModel: viewModel,
-                purchaseManager: purchaseManager,
-                isAppFullyOpen: startupState == .app,
-                isPaywallPresented: isShowingAdFreeStore,
-                onShowAdFree: { isShowingAdFreeStore = true }
-            )
+            DashboardView(viewModel: viewModel)
         case .review:
             ReviewQueueView(viewModel: viewModel)
         case .insights:
@@ -131,7 +118,7 @@ struct ContentView: View {
         case .protect:
             ProtectView(viewModel: viewModel)
         case .profile:
-            ProfileSettingsView(viewModel: viewModel, purchaseManager: purchaseManager)
+            ProfileSettingsView(viewModel: viewModel)
         }
     }
 }
