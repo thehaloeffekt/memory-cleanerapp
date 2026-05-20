@@ -5,10 +5,10 @@ struct StartupSplashView: View {
     @State private var loadingIndex: Int = 0
 
     private let loadingMessages: [String] = [
-        "Preparing smart cleanup…",
-        "Scanning your library…",
-        "Optimizing your device…",
-        "Finding space to free up…"
+        "Preparing your dashboard…",
+        "Loading saved scan results…",
+        "Checking permission status…",
+        "Keeping startup lightweight…"
     ]
 
     var body: some View {

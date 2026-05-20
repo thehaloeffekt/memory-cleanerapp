@@ -91,7 +91,7 @@ final class CleanerViewModel {
     var phase: CleanerPhase = .idle
     var access: PhotoLibraryAccess = PhotoLibraryService.currentAccess()
     var contactAccess: ContactAccess = ContactCleanupService.currentAccess()
-    var snapshot: PhotoLibrarySnapshot = .demo
+    var snapshot: PhotoLibrarySnapshot = .empty
     var scanProgress: Double = 0
     var scanStageText: String = PhotoScanStage.readingLibrary.rawValue
     var scannedPhotoCount: Int = 0
@@ -116,11 +116,19 @@ final class CleanerViewModel {
     var compressedVideoRecords: [CompressedVideoRecord] = []
     var reviewSkipSummary: MediaReviewSkipSummary = .empty
 
-    var clusters: [CleanerCluster] = CleanerCluster.samples
+    var clusters: [CleanerCluster] = []
     let insights: [StorageInsight] = StorageInsight.samples
 
     var isScanning: Bool {
         phase == .scanning || phase == .requestingAccess
+    }
+
+    var hasCompletedScanResults: Bool {
+        lastScanDate != nil
+    }
+
+    var shouldShowScanResults: Bool {
+        isScanning || hasCompletedScanResults
     }
 
     var totalReclaimableMB: Int {
@@ -260,7 +268,7 @@ final class CleanerViewModel {
         if let lastScanDate {
             return "Last scanned \(lastScanDate.formatted(date: .omitted, time: .shortened))"
         }
-        return "Nothing is deleted automatically. You review every recommendation first."
+        return "Ready to scan your library. Memory Cleaner AI will review photos, videos, screenshots, and contacts only after you start."
     }
 
     var needsPhotoPermissionAttention: Bool {
@@ -307,19 +315,6 @@ final class CleanerViewModel {
         loadCachedCompressedVideoRecords()
         loadCachedScanResults()
 
-        if access.canRead {
-            snapshot = await PhotoLibraryService.makeSnapshotAsync()
-            if !isUsingCachedResults {
-                var launchClusters = await PhotoLibraryService.makeLiveClustersAsync(from: CleanerCluster.samples)
-                let contactCluster = ContactCleanupService.makeCluster(from: ContactScanResult(summary: .empty, groups: []), access: contactAccess)
-                if !launchClusters.contains(where: { $0.kind == .contacts }) {
-                    launchClusters.append(contactCluster)
-                }
-                clusters = Self.validReviewClusters(from: Self.deduplicatedReviewClusters(launchClusters))
-                PhotoLibraryService.preheatThumbnails(for: clusters)
-            }
-        }
-
         if phase == .idle {
             phase = .ready
         }
@@ -352,18 +347,38 @@ final class CleanerViewModel {
         phase = .ready
     }
 
-    func startStartupScanIfPossible() async {
-        refreshAccess()
-        guard access.canRead || contactAccess.canRead else {
-            phase = .ready
-            scanProgress = 0
-            return
+    func requestPhotoAccessOnly() async {
+        guard !isScanning else { return }
+        pulseSeed += 1
+
+        if access == .notDetermined {
+            access = await PhotoLibraryService.requestAccess()
+        } else {
+            access = PhotoLibraryService.currentAccess()
         }
-        await startSmartScan(isAutomaticRefresh: true)
+
+        phase = .ready
+    }
+
+    func requestContactAccessOnly() async {
+        guard !isScanning else { return }
+        pulseSeed += 1
+
+        if contactAccess == .notDetermined {
+            contactAccess = await ContactCleanupService.requestAccess()
+        } else {
+            contactAccess = ContactCleanupService.currentAccess()
+        }
+
+        phase = .ready
     }
 
     func startSmartScan(isAutomaticRefresh: Bool = false) async {
-        guard !isScanning else { return }
+        guard !isScanning else {
+            scanStageText = "Scan already running"
+            pulseSeed += 1
+            return
+        }
         phase = .requestingAccess
         scanProgress = 0
         scanStageText = PhotoScanStage.readingLibrary.rawValue
@@ -388,7 +403,7 @@ final class CleanerViewModel {
         }
 
         guard access.canRead || contactAccess.canRead else {
-            phase = .idle
+            phase = .ready
             scanProgress = 0
             return
         }

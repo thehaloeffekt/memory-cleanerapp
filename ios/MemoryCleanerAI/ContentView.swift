@@ -74,7 +74,7 @@ struct ContentView: View {
 
     private func runStartupFlow() async {
         await viewModel.prepareForLaunch()
-        try? await Task.sleep(for: .seconds(2.35))
+        try? await Task.sleep(for: .seconds(1.45))
 
         switch viewModel.permissionNeedForLaunch(hasCompletedPermissionOnboarding: didCompletePermissionOnboarding) {
         case .onboarding:
@@ -84,9 +84,6 @@ struct ContentView: View {
         case .dashboard:
             withAnimation(.smooth(duration: 0.42)) {
                 startupState = .app
-            }
-            Task {
-                await viewModel.startStartupScanIfPossible()
             }
         }
     }
@@ -98,7 +95,6 @@ struct ContentView: View {
             withAnimation(.smooth(duration: 0.38)) {
                 startupState = .app
             }
-            await viewModel.startStartupScanIfPossible()
         }
     }
 
@@ -107,9 +103,7 @@ struct ContentView: View {
         withAnimation(.smooth(duration: 0.38)) {
             startupState = .app
         }
-        Task {
-            await viewModel.startStartupScanIfPossible()
-        }
+
     }
 
     @ViewBuilder

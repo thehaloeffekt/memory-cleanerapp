@@ -12,6 +12,11 @@ struct ReviewQueueView: View {
 
                 if viewModel.isScanning {
                     SectionLoadingCardView(title: "Preparing visual review queue", rowCount: 5, showsHeader: true, showsMetricPills: true)
+                } else if !viewModel.hasCompletedScanResults {
+                    emptyReviewQueueCard
+                        .contentReveal(delay: 0.02)
+                    safetyEducationSection
+                        .contentReveal(delay: 0.08)
                 } else {
                     bestNextReviewCard
                         .contentReveal(delay: 0.02)
@@ -77,7 +82,7 @@ struct ReviewQueueView: View {
                         .foregroundStyle(AppPalette.primaryText)
                         .minimumScaleFactor(0.82)
 
-                    Text("Swipe-free, deliberate cleanup. Every group shows what AI would remove and what it recommends keeping.")
+                    Text(viewModel.hasCompletedScanResults ? "Swipe-free, deliberate cleanup. Every group shows what AI would remove and what it recommends keeping." : "No full scan runs at startup. Start from Clean when you want recommendations prepared.")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(AppPalette.mutedText)
                         .lineSpacing(3)
@@ -124,6 +129,42 @@ struct ReviewQueueView: View {
                 .offset(x: -78, y: 44)
         }
         .memoryCard(cornerRadius: 34)
+    }
+
+    private var emptyReviewQueueCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Manual Scan Required", systemImage: "sparkles.rectangle.stack.fill")
+                .font(.caption.weight(.black))
+                .textCase(.uppercase)
+                .kerning(0.9)
+                .foregroundStyle(AppPalette.acid)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Review queue is waiting")
+                    .font(.title3.weight(.black))
+                    .foregroundStyle(AppPalette.primaryText)
+                Text("Start a scan from the Clean tab when you want Memory Cleaner AI to prepare photo, video, screenshot, and contact recommendations.")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(AppPalette.mutedText)
+                    .lineSpacing(2)
+            }
+
+            Button {
+                withAnimation(.snappy) {
+                    viewModel.selectTab(.clean)
+                }
+            } label: {
+                Label("Go to Clean", systemImage: "arrow.left.circle.fill")
+                    .font(.headline.weight(.black))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .foregroundStyle(AppPalette.ink)
+                    .background(AppPalette.actionGradient, in: .rect(cornerRadius: 26, style: .continuous))
+            }
+            .buttonStyle(PremiumPressButtonStyle())
+        }
+        .padding(18)
+        .memoryCard(cornerRadius: 28)
     }
 
     @ViewBuilder

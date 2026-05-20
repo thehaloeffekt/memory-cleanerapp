@@ -10,12 +10,19 @@ struct DashboardView: View {
                 heroCard
                 permissionStatusSection
                 cacheStatusCard
-                quickStats
-                smartNextStepCard
-                scanStatusCard
-                reviewProgressCard
-                storageTrendCard
-                protectedItemsCard
+
+                if viewModel.shouldShowScanResults {
+                    quickStats
+                    smartNextStepCard
+                    scanStatusCard
+                    reviewProgressCard
+                    storageTrendCard
+                    protectedItemsCard
+                } else {
+                    readyToScanCard
+                    scanStatusCard
+                }
+
                 safetyCard
             }
             .padding(.horizontal, horizontalPadding)
@@ -222,6 +229,24 @@ struct DashboardView: View {
         .memoryCard(cornerRadius: 30)
     }
 
+    private var readyToScanCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            commandCenterHeader(
+                icon: "sparkles",
+                title: "Ready to scan your library?",
+                subtitle: "Memory Cleaner AI will review photos, videos, screenshots, and contacts only after you start."
+            )
+
+            VStack(alignment: .leading, spacing: 10) {
+                readinessLine(icon: "photo.stack.fill", text: "Find exact duplicates, similar shots, screenshots, and blurry photos")
+                readinessLine(icon: "play.rectangle.fill", text: "Detect large videos and estimate safe compression savings")
+                readinessLine(icon: "person.2.fill", text: "Check contacts for duplicate groups only when you scan")
+            }
+        }
+        .padding(18)
+        .memoryCard(cornerRadius: 30)
+    }
+
     private var scanStatusCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             commandCenterHeader(
@@ -243,7 +268,7 @@ struct DashboardView: View {
             Button {
                 Task { await viewModel.startSmartScan() }
             } label: {
-                dashboardActionLabel(title: viewModel.isScanning ? "Refreshing…" : "Refresh Scan", icon: "arrow.clockwise.circle.fill")
+                dashboardActionLabel(title: scanStatusButtonTitle, icon: viewModel.hasCompletedScanResults ? "arrow.clockwise.circle.fill" : "sparkles")
             }
             .buttonStyle(PremiumPressButtonStyle())
             .disabled(viewModel.isScanning)
@@ -460,6 +485,9 @@ struct DashboardView: View {
         if viewModel.isScanning {
             return viewModel.scanProgress.formatted(.percent.precision(.fractionLength(0)))
         }
+        if !viewModel.hasCompletedScanResults {
+            return "Ready"
+        }
         if viewModel.phase == .cleaned {
             return viewModel.cleanedMB.storageFormatted
         }
@@ -469,6 +497,7 @@ struct DashboardView: View {
     private var heroCaption: String {
         if viewModel.isScanning { return "Scanning your memories" }
         if viewModel.phase == .cleaned { return "Cleaned safely" }
+        if !viewModel.hasCompletedScanResults { return "Manual scan" }
         return "Potential space to reclaim"
     }
 
@@ -478,9 +507,9 @@ struct DashboardView: View {
 
     private var buttonTitle: String {
         if viewModel.isScanning { return "Scanning..." }
-        if viewModel.phase == .ready { return "Scan Again" }
         if viewModel.phase == .cleaned { return "Rescan Library" }
-        return "Start Smart Scan"
+        if viewModel.hasCompletedScanResults { return "Scan Again" }
+        return "Start Scan"
     }
 
     private var recommendedCluster: CleanerCluster? {
@@ -495,6 +524,9 @@ struct DashboardView: View {
     private var smartNextStepMessage: String {
         guard !viewModel.isScanning else {
             return "Scanning in background. Review will be ready as recommendations finish."
+        }
+        guard viewModel.hasCompletedScanResults else {
+            return "Start a scan when you are ready. No photo, video, or contact review runs automatically on launch."
         }
         guard let recommendedCluster else {
             return "Your scan results are ready. Open Review anytime to inspect every recommendation."
@@ -519,9 +551,9 @@ struct DashboardView: View {
     }
 
     private var lastScanSummary: String {
-        if viewModel.isScanning { return "Scanning your library in the background." }
-        if viewModel.isUsingCachedResults { return "Cached recommendations are loaded while you refresh." }
-        if viewModel.lastScanDate == nil { return "Run a scan to prepare your cleanup dashboard." }
+        if viewModel.isScanning { return "Scanning started by you. Keep using the app while recommendations update." }
+        if viewModel.isUsingCachedResults { return "Cached recommendations loaded from your previous scan." }
+        if viewModel.lastScanDate == nil { return "No scan has run yet. Start one when you are ready." }
         return "Recommendations are ready."
     }
 
@@ -556,6 +588,9 @@ struct DashboardView: View {
     }
 
     private var reviewProgressSummary: String {
+        guard viewModel.hasCompletedScanResults else {
+            return "Review categories will appear after your first manual scan."
+        }
         let totalCategories = max(viewModel.reviewClusters.count, 1)
         if viewModel.reviewedCount >= totalCategories {
             return "All review categories are complete. Scan again anytime for fresh recommendations."
@@ -574,7 +609,10 @@ struct DashboardView: View {
 
     private var storageTrendSummary: String {
         if viewModel.isScanning {
-            return "Refresh in progress. Trend will update when the scan finishes."
+            return "Manual scan in progress. Trend will update when the scan finishes."
+        }
+        guard viewModel.hasCompletedScanResults else {
+            return "Track changes after your first scan. Memory Cleaner AI will show whether reclaimable space is growing or shrinking."
         }
         if viewModel.cleanedMB > 0 {
             return "-\(viewModel.cleanedMB.storageFormatted) since your last cleanup. Your cleanup progress is improving."
@@ -643,6 +681,26 @@ struct DashboardView: View {
                     .foregroundStyle(AppPalette.mutedText)
                     .lineSpacing(2)
             }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var scanStatusButtonTitle: String {
+        if viewModel.isScanning { return "Scanning…" }
+        return viewModel.hasCompletedScanResults ? "Scan Again" : "Start Scan"
+    }
+
+    private func readinessLine(icon: String, text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .font(.caption.weight(.black))
+                .foregroundStyle(AppPalette.acid)
+                .frame(width: 24, height: 24)
+                .background(AppPalette.elevatedBase.opacity(0.72), in: .circle)
+            Text(text)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(AppPalette.secondaryText)
+                .lineSpacing(2)
             Spacer(minLength: 0)
         }
     }
@@ -758,7 +816,7 @@ struct DashboardView: View {
 
     private func handlePermissionsQuickAction() {
         if viewModel.access == .notDetermined || viewModel.contactAccess == .notDetermined {
-            Task { await viewModel.startSmartScan() }
+            Task { await viewModel.requestStartupPermissions() }
             return
         }
         openSettings()
@@ -801,7 +859,7 @@ struct DashboardView: View {
 
     private func handlePhotoPermissionAction() {
         if viewModel.access == .notDetermined {
-            Task { await viewModel.startSmartScan() }
+            Task { await viewModel.requestPhotoAccessOnly() }
             return
         }
         openSettings()
@@ -809,7 +867,7 @@ struct DashboardView: View {
 
     private func handleContactPermissionAction() {
         if viewModel.contactAccess == .notDetermined {
-            Task { await viewModel.startSmartScan() }
+            Task { await viewModel.requestContactAccessOnly() }
             return
         }
         openSettings()
