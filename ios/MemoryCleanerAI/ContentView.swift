@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var viewModel = CleanerViewModel()
+    @State private var storeViewModel = StoreViewModel()
     @State private var didStartLaunchFlow: Bool = false
     @State private var startupState: StartupFlowState = .splash
     @AppStorage("memoryCleanerAI.didCompletePermissionOnboarding") private var didCompletePermissionOnboarding: Bool = false
@@ -35,6 +36,9 @@ struct ContentView: View {
         }
         .sensoryFeedback(.success, trigger: viewModel.pulseSeed)
         .sensoryFeedback(.selection, trigger: viewModel.selectedTab)
+        .alert(item: storeAlertBinding) { alert in
+            Alert(title: Text(alert.title), message: Text(alert.message), dismissButton: .default(Text("OK")))
+        }
     }
 
     private var mainAppContent: some View {
@@ -71,6 +75,13 @@ struct ContentView: View {
 
     private func reviewCluster(for cluster: CleanerCluster) -> CleanerCluster {
         viewModel.reviewClusters.first { $0.id == cluster.id } ?? cluster
+    }
+
+    private var storeAlertBinding: Binding<StoreAlert?> {
+        Binding(
+            get: { storeViewModel.alert },
+            set: { storeViewModel.alert = $0 }
+        )
     }
 
     private func runStartupFlow() async {
@@ -113,7 +124,7 @@ struct ContentView: View {
     private var selectedScreen: some View {
         switch viewModel.selectedTab {
         case .clean:
-            DashboardView(viewModel: viewModel)
+            DashboardView(viewModel: viewModel, store: storeViewModel)
         case .review:
             ReviewQueueView(viewModel: viewModel)
         case .insights:
@@ -121,7 +132,7 @@ struct ContentView: View {
         case .protect:
             ProtectView(viewModel: viewModel)
         case .profile:
-            ProfileSettingsView(viewModel: viewModel)
+            ProfileSettingsView(viewModel: viewModel, store: storeViewModel)
         }
     }
 }
