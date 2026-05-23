@@ -3,21 +3,14 @@ import SwiftUI
 struct AmbientBackgroundView: View {
     var body: some View {
         ZStack {
-            MeshGradient(
-                width: 3,
-                height: 3,
-                points: basePoints,
+            LinearGradient(
                 colors: [
                     AppPalette.deepBackground,
                     AppPalette.background,
-                    AppPalette.secondaryBackground,
-                    AppPalette.void,
-                    AppPalette.background,
-                    AppPalette.cardBase.opacity(0.72),
-                    AppPalette.void,
-                    AppPalette.background,
                     AppPalette.amberShadow.opacity(0.42)
-                ]
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
             )
             .ignoresSafeArea()
 
@@ -85,14 +78,6 @@ struct AmbientBackgroundView: View {
                 lineWidth: height
             )
             .frame(width: width, height: height)
-    }
-
-    private var basePoints: [SIMD2<Float>] {
-        [
-            SIMD2<Float>(0.00, 0.00), SIMD2<Float>(0.50, 0.00), SIMD2<Float>(1.00, 0.00),
-            SIMD2<Float>(0.00, 0.42), SIMD2<Float>(0.50, 0.50), SIMD2<Float>(1.00, 0.40),
-            SIMD2<Float>(0.00, 1.00), SIMD2<Float>(0.48, 1.00), SIMD2<Float>(1.00, 1.00)
-        ]
     }
 
 }
