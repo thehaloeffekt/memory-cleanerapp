@@ -43,23 +43,6 @@ struct ReviewQueueView: View {
 
                     safetyEducationSection
                         .contentReveal(delay: 0.12)
-
-                    if viewModel.reviewedCount > 0 {
-                        Button {
-                            withAnimation(.snappy) {
-                                viewModel.restoreDemo()
-                            }
-                        } label: {
-                            Label("Restore demo queue", systemImage: "arrow.counterclockwise")
-                                .font(.headline.weight(.black))
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 54)
-                                .foregroundStyle(AppPalette.acid)
-                                .premiumGlassControl(cornerRadius: 27)
-                        }
-                        .buttonStyle(PremiumPressButtonStyle())
-                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
-                    }
                 }
             }
             .padding(.horizontal, horizontalPadding)

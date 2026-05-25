@@ -119,7 +119,6 @@ final class CleanerViewModel {
     @ObservationIgnored private var activeScanTask: Task<Void, Never>?
 
     var clusters: [CleanerCluster] = []
-    let insights: [StorageInsight] = StorageInsight.samples
 
     var isScanning: Bool {
         phase == .scanning || phase == .requestingAccess
@@ -478,7 +477,7 @@ final class CleanerViewModel {
                 self.scanProgress = min(0.55, progress.progress * 0.55)
             }
         } else {
-            photoResult = PhotoLibraryScanResult(snapshot: snapshot, clusters: CleanerCluster.samples.filter { $0.kind != .contacts })
+            photoResult = PhotoLibraryScanResult(snapshot: snapshot, clusters: [])
         }
 
         scanStageText = VideoScanStage.readingLibrary.rawValue
@@ -640,30 +639,6 @@ final class CleanerViewModel {
         selectedContactIDsByCluster.removeAll()
         lastScanDate = Date()
         persistCachedScanResults()
-        pulseSeed += 1
-    }
-
-    func restoreDemo() {
-        reviewedClusterIDs.removeAll()
-        selectedPhotoIDsByCluster.removeAll()
-        selectedContactIDsByCluster.removeAll()
-        selectedVideoIDsByCluster.removeAll()
-        reviewPath.removeAll()
-        previousReclaimableMB = currentReclaimableMB
-        clusters = Self.validReviewClusters(from: Self.deduplicatedReviewClusters(CleanerCluster.samples))
-        reviewSkipSummary = .empty
-        cleanedMB = 0
-        removedItems = 0
-        phase = .ready
-        isScanWarmupActive = false
-        scanProgress = 1
-        scanStageText = PhotoScanStage.readingLibrary.rawValue
-        scannedPhotoCount = 0
-        totalPhotoScanCount = 0
-        scannedContactCount = 0
-        totalContactScanCount = 0
-        scannedVideoCount = 0
-        totalVideoScanCount = 0
         pulseSeed += 1
     }
 
@@ -839,7 +814,7 @@ final class CleanerViewModel {
     }
 
     private static func cachedPreviewTiles(for kind: ClusterKind) -> [PhotoTile] {
-        CleanerCluster.samples.first { $0.kind == kind }?.tiles ?? []
+        []
     }
 
     private static func applyingProtectedMemoryRules(to clusters: [CleanerCluster], protectedMemoryIDs: Set<String>) -> [CleanerCluster] {
