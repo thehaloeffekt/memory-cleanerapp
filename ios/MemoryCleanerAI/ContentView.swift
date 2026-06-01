@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var viewModel = CleanerViewModel()
+    @State private var purchaseManager = PurchaseManager()
     @State private var didStartLaunchFlow: Bool = false
     @State private var startupState: StartupFlowState = .splash
     @AppStorage("memoryCleanerAI.didCompletePermissionOnboarding") private var didCompletePermissionOnboarding: Bool = false
@@ -32,6 +33,9 @@ struct ContentView: View {
             guard !didStartLaunchFlow else { return }
             didStartLaunchFlow = true
             await runStartupFlow()
+        }
+        .task {
+            await purchaseManager.start()
         }
         .sensoryFeedback(.success, trigger: viewModel.pulseSeed)
         .sensoryFeedback(.selection, trigger: viewModel.selectedTab)
