@@ -191,9 +191,9 @@ struct ProfileSettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             VStack(spacing: 10) {
-                privacyActionRow(title: "Privacy Policy", value: "How Memory Cleaner AI handles data", systemImage: "hand.raised.fill", url: privacyPolicyURL)
-                privacyActionRow(title: "Terms of Use", value: "App usage terms and safety notes", systemImage: "doc.text.fill", url: termsOfUseURL)
-                privacyActionRow(title: "Support", value: "Get help with Memory Cleaner AI", systemImage: "lifepreserver.fill", url: supportURL)
+                privacyActionRow(title: "Privacy Policy", value: "How Memory Cleaner AI handles data", systemImage: "hand.raised.fill", url: LegalLinks.privacyPolicy)
+                privacyActionRow(title: "Terms of Use", value: "App usage terms and safety notes", systemImage: "doc.text.fill", url: LegalLinks.termsOfUse)
+                privacyActionRow(title: "Support", value: "Get help with Memory Cleaner AI", systemImage: "lifepreserver.fill", url: LegalLinks.support)
             }
         }
         .padding(18)
@@ -280,18 +280,6 @@ struct ProfileSettingsView: View {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         return "\(version) (\(build))"
-    }
-
-    private var privacyPolicyURL: URL? {
-        URL(string: "https://saltersoftwaresolutions.com/apps/memory-cleaner-ai/privacy")
-    }
-
-    private var termsOfUseURL: URL? {
-        URL(string: "https://saltersoftwaresolutions.com/apps/memory-cleaner-ai/terms")
-    }
-
-    private var supportURL: URL? {
-        URL(string: "https://saltersoftwaresolutions.com/apps/memory-cleaner-ai/support")
     }
 
     private var privacyPolicyText: String {
