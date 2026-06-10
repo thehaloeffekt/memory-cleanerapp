@@ -6,6 +6,7 @@ import AVKit
 struct ReviewSheetView: View {
     let cluster: CleanerCluster
     let viewModel: CleanerViewModel
+    let purchaseManager: PurchaseManager
     @State private var selectedTileIDs: Set<String>
     @State private var selectedContactIDs: Set<String>
     @State private var selectedVideoIDs: Set<String>
@@ -31,6 +32,7 @@ struct ReviewSheetView: View {
     @State private var compressionErrorMessage: String?
     @State private var isShowingSortSheet: Bool = false
     @State private var isShowingRecentlyDeletedGuide: Bool = false
+    @State private var isShowingPaywall: Bool = false
     @State private var pendingDeleteRequest: MediaDeletionRequest?
     @State private var cleanupCompletionNotice: MediaCleanupCompletionNotice?
     @State private var deleteErrorNotice: MediaDeletionErrorNotice?
@@ -43,9 +45,10 @@ struct ReviewSheetView: View {
     @State private var activeSortOption: ReviewSortOption
     @Environment(\.dismiss) private var dismiss
 
-    init(cluster: CleanerCluster, viewModel: CleanerViewModel) {
+    init(cluster: CleanerCluster, viewModel: CleanerViewModel, purchaseManager: PurchaseManager) {
         self.cluster = cluster
         self.viewModel = viewModel
+        self.purchaseManager = purchaseManager
         let tiles = cluster.photoGroups.isEmpty ? cluster.tiles : cluster.photoGroups.flatMap(\.tiles)
         let contacts = cluster.contactGroups.flatMap(\.contacts)
         let videos = cluster.videoGroups.flatMap(\.videos)
@@ -187,6 +190,10 @@ struct ReviewSheetView: View {
                 RecentlyDeletedGuideSheet(onOpenPhotos: openPhotosApp)
                     .presentationDetents([.medium, .large])
                     .presentationContentInteraction(.scrolls)
+            }
+            .sheet(isPresented: $isShowingPaywall) {
+                PaywallView(purchaseManager: purchaseManager)
+                    .presentationDetents([.large])
             }
     }
 
@@ -927,7 +934,7 @@ struct ReviewSheetView: View {
             }
 
             Button(role: .destructive) {
-                completePhotoReviewSafely()
+                gatePremium { completePhotoReviewSafely() }
             } label: {
                 Label("Move \(selectedTileIDs.count) items to Recently Deleted", systemImage: "trash.fill")
                     .font(.headline.weight(.black))
@@ -1375,7 +1382,7 @@ struct ReviewSheetView: View {
             }
 
             Button {
-                prepareVideoCompressionPreview()
+                gatePremium { prepareVideoCompressionPreview() }
             } label: {
                 Label("Review Selected & Compress", systemImage: "video.fill")
                     .font(.headline.weight(.black))
@@ -1593,7 +1600,7 @@ struct ReviewSheetView: View {
             }
 
             Button {
-                activeBulkContactMergePreview = ContactBulkMergePreview(previews: selectedContactMergePreviews)
+                gatePremium { activeBulkContactMergePreview = ContactBulkMergePreview(previews: selectedContactMergePreviews) }
             } label: {
                 Label("Merge Selected", systemImage: "person.2.fill")
                     .font(.headline.weight(.black))
@@ -2690,8 +2697,17 @@ struct ReviewSheetView: View {
         UIApplication.shared.open(url)
     }
 
+    private func gatePremium(_ action: () -> Void) {
+        if purchaseManager.isPremium {
+            action()
+        } else {
+            isShowingPaywall = true
+        }
+    }
+
     private func confirmDeletionRequest(_ request: MediaDeletionRequest) {
         guard !isDeletingMedia else { return }
+        guard purchaseManager.isPremium else { isShowingPaywall = true; return }
         pendingDeleteRequest = nil
         failedDeleteRequest = nil
         deleteErrorNotice = nil
@@ -2824,6 +2840,7 @@ struct ReviewSheetView: View {
     }
 
     private func completeVideoCompression(moveOriginalToRecentlyDeleted: Bool) {
+        guard purchaseManager.isPremium else { isShowingPaywall = true; return }
         let candidateVideos = selectedVideos
         let accessibleIDs = VideoLibraryService.accessibleVideoIDs(from: candidateVideos)
         let skippedCount = candidateVideos.count - accessibleIDs.count
@@ -2932,6 +2949,7 @@ struct ReviewSheetView: View {
 
     private func performContactMerge(_ preview: ContactMergePreview) {
         guard !isUpdatingContacts else { return }
+        guard purchaseManager.isPremium else { isShowingPaywall = true; return }
         guard viewModel.contactAccess.canRead else {
             contactOperationError = ContactOperationError.contactsPermission()
             return
@@ -2967,6 +2985,7 @@ struct ReviewSheetView: View {
 
     private func performBulkContactMerge(_ bulkPreview: ContactBulkMergePreview) {
         guard !isUpdatingContacts else { return }
+        guard purchaseManager.isPremium else { isShowingPaywall = true; return }
         guard viewModel.contactAccess.canRead else {
             contactOperationError = ContactOperationError.contactsPermission()
             return
@@ -3009,6 +3028,7 @@ struct ReviewSheetView: View {
 
     private func performContactDelete(_ contact: ContactCleanupItem) {
         guard !isUpdatingContacts else { return }
+        guard purchaseManager.isPremium else { isShowingPaywall = true; return }
         guard viewModel.contactAccess.canRead else {
             contactOperationError = ContactOperationError.contactsPermission()
             return

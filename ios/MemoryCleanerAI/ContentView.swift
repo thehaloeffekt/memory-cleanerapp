@@ -63,7 +63,7 @@ struct ContentView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: CleanerCluster.self) { cluster in
-                ReviewSheetView(cluster: reviewCluster(for: cluster), viewModel: viewModel)
+                ReviewSheetView(cluster: reviewCluster(for: cluster), viewModel: viewModel, purchaseManager: purchaseManager)
             }
         }
     }
